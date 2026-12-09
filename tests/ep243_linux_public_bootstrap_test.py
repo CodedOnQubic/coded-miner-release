@@ -57,6 +57,8 @@ class PublicLinuxTests(unittest.TestCase):
         self.assertEqual(DISPATCH['select'](self.feed, True)[0], 'latest')
 
     def test_bad_native_offer_never_returns_legacy_or_falls_over_to_latest(self):
+        with self.assertRaisesRegex(ValueError, 'invalid Beta channel offer'):
+            DISPATCH['select'](dict(self.feed, beta=[]), True)
         for field, value in (('core_profile', '243'), ('channel', 'latest'),
                              ('version', 'negative/example'), ('release_profile', 'legacy')):
             with self.subTest(field=field):
@@ -131,6 +133,8 @@ class PublicLinuxTests(unittest.TestCase):
         for value in ('yes','beta','TRUE','1'):
             self.assertTrue(choice([], {'BETA':value}))
             self.assertFalse(choice(['--latest'], {'BETA':value}))
+        self.assertTrue(choice([], {'CODED_BETA_REQUESTED':'', 'BETA':'yes'}))
+        self.assertFalse(choice([], {'CODED_BETA_REQUESTED':'0', 'BETA':'yes'}))
         self.assertTrue(choice(['--latest','--beta'], {}))
         self.assertFalse(choice([], {}))
 

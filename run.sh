@@ -334,7 +334,8 @@ def status():
 
 
 def beta_requested(args, env):
-    beta = env.get('CODED_BETA_REQUESTED', env.get('CODED_BETA', env.get('BETA', ''))).lower() in {'1','yes','true','beta'}
+    explicit = env.get('CODED_BETA_REQUESTED') or env.get('CODED_BETA') or env.get('BETA') or ''
+    beta = explicit.lower() in {'1','yes','true','beta'}
     for arg in args:
         if arg in ('--beta','-beta'):
             beta = True
@@ -364,6 +365,7 @@ def offer(record, channel):
 
 def select(value, want_beta):
     beta = value.get('beta')
+    require(not want_beta or beta is None or type(beta) is dict, 'invalid Beta channel offer')
     if want_beta and type(beta) is dict:
         disabled = value.get('beta_disabled') or {}
         require(type(disabled) is dict, 'invalid Beta disable state')
