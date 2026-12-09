@@ -289,6 +289,187 @@ if [ "${CODED_RUNTIME_POLICY_MANAGED:-0}" = "1" ] && [ -f "${CODED_V70_FILTERED_
   set -- "${coded_v70_args[@]}"
 fi
 
+# Route an official EP243 offer before the legacy runner's stop or extraction.
+# Only the protected bootstrap may read the archive, install it, or start a miner.
+if [[ "$(/usr/bin/uname -s)" == Linux ]]; then
+  coded_linux_dispatch="$(/bin/cat <<'PY_CODED_LINUX_NATIVE2'
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+
+API = 'https://api.codedonqubic.com/admin/release/channel-status'
+LIMIT = 2 * 1024 * 1024
+BOOTSTRAP = 'native2-public-bootstrap.py'
+ASSET = 'coded-miner-beta-latest.tar.gz'
+PROFILE = 'anthill-v1306-unified-beta'
+READY = {'completed', 'complete', 'ok', 'ready', 'published', 'active'}
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def unique(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, 'duplicate release channel field')
+        result[key] = value
+    return result
+
+
+def status():
+    raw = subprocess.check_output(['/usr/bin/curl', '--disable', '--fail', '--silent',
+        '--show-error', '--proxy', '', '--noproxy', '*', '--proto', '=https',
+        '--connect-timeout', '5', '--max-time', '10', '--max-filesize', str(LIMIT),
+        '--write-out', '%{http_code}', API], timeout=12, env={'PATH':'/usr/bin:/bin', 'LC_ALL':'C'})
+    require(len(raw) <= LIMIT + 3 and raw[-3:] == b'200', 'release channel HTTP status')
+    value = json.loads(raw[:-3], object_pairs_hook=unique)
+    require(type(value) is dict and value.get('ok') is True, 'invalid release channel response')
+    return value
+
+
+def beta_requested(args, env):
+    beta = env.get('CODED_BETA_REQUESTED', env.get('CODED_BETA', env.get('BETA', ''))).lower() in {'1','yes','true','beta'}
+    for arg in args:
+        if arg in ('--beta','-beta'):
+            beta = True
+        elif arg in ('--latest','-latest'):
+            beta = False
+    return beta
+
+
+def offer(record, channel):
+    require(type(record) is dict and type(record.get('core_profile')) is int and record['core_profile'] == 243
+            and record.get('channel') == channel and record.get('release_profile') == PROFILE,
+            'wrong EP243 Linux channel or release profile')
+    commit, version = record.get('commit'), record.get('version')
+    require(type(commit) is str and re.fullmatch('[a-f0-9]{40}', commit) and commit.strip('0')
+            and type(version) is str and re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.+-]{0,199}', version)
+            and commit in version and 'beta' in version, 'EP243 release source and original tag required')
+    assets = record.get('assets')
+    linux = assets.get('linux') if type(assets) is dict else None
+    require(type(linux) is dict and linux.get('ok') is True and linux.get('status') == 'published'
+            and linux.get('commit') == commit and linux.get('version') == version and linux.get('name') == ASSET,
+            'complete published EP243 Linux asset required')
+    digest, size = linux.get('sha256'), linux.get('size')
+    require(type(digest) is str and re.fullmatch('[a-f0-9]{64}', digest) and digest.strip('0')
+            and type(size) is int and 0 < size <= 128 * 1024 * 1024, 'EP243 Linux archive integrity pin required')
+    return channel, version, commit, digest, str(size)
+
+
+def select(value, want_beta):
+    beta = value.get('beta')
+    if want_beta and type(beta) is dict:
+        disabled = value.get('beta_disabled') or {}
+        require(type(disabled) is dict, 'invalid Beta disable state')
+        if not (disabled.get('disabled') is True and disabled.get('commit') in (None, '', beta.get('commit'))):
+            if str(beta.get('core_profile')) == '243':
+                return offer(beta, 'beta')
+            commit = beta.get('commit') or beta.get('source_commit')
+            assets = beta.get('assets') or {}
+            if (type(commit) is str and re.fullmatch('[a-f0-9]{40}', commit.lower()) and beta.get('version')
+                    and all(not beta.get(key) or str(beta[key]).strip().lower() in READY for key in ('status','stage'))
+                    and type(assets) is dict and all(assets.get(key) is not False and not (
+                        type(assets.get(key)) is dict and (assets[key].get('ok') is False
+                        or str(assets[key].get('status')).lower() in {'failed','error','missing'})) for key in ('linux','hive'))):
+                return None  # The existing requested Legacy Beta is still selected.
+    latest = value.get('linux_latest')
+    if latest is not None:
+        return offer(latest, 'latest')
+    require(type(value.get('public_latest')) is dict
+            and str(value['public_latest'].get('core_profile')) != '243', 'no qualified Linux Latest route')
+    return None
+
+
+def bootstrap_fd():
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open('/', flags)
+    try:
+        for component in ('opt','coded-miner'):
+            current = os.fstat(directory)
+            require(current.st_uid == 0 and not current.st_mode & 0o022, 'unprotected Linux bootstrap ancestry')
+            child = os.open(component, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        current = os.fstat(directory)
+        require(current.st_uid == 0 and not current.st_mode & 0o022, 'unprotected Linux bootstrap directory')
+
+        def open_original(name, limit):
+            fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                def stamp(item):
+                    return (item.st_dev,item.st_ino,item.st_mode,item.st_uid,item.st_gid,item.st_nlink,
+                            item.st_size,item.st_mtime_ns,item.st_ctime_ns)
+                require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and info.st_nlink == 1
+                        and not info.st_mode & 0o022 and 0 < info.st_size <= limit, 'unprotected Linux bootstrap original')
+                with os.fdopen(os.dup(fd), 'rb') as stream:
+                    raw = stream.read(limit + 1)
+                named = os.stat(name, dir_fd=directory, follow_symlinks=False)
+                require(len(raw) == info.st_size and stamp(named) == stamp(info) == stamp(os.fstat(fd)),
+                        'Linux bootstrap original changed')
+                return fd, raw
+            except BaseException:
+                os.close(fd)
+                raise
+
+        pin_fd, pin = open_original('native2-public-bootstrap.sha256', 65)
+        os.close(pin_fd)
+        fd, raw = open_original(BOOTSTRAP, LIMIT)
+        if pin != hashlib.sha256(raw).hexdigest().encode('ascii') + b'\n':
+            os.close(fd)
+            raise ValueError('Linux bootstrap protected SHA mismatch')
+        return fd
+    finally:
+        os.close(directory)
+
+
+def main(args):
+    if args[0] == 'probe':
+        resolved = select(status(), beta_requested(args[1:], os.environ))
+        if resolved is None:
+            return 42  # Only an observed Legacy channel may fall through.
+        print('|'.join(resolved))
+        return 0
+    require(len(args) >= 3 and args[0] == 'exec' and args[2] == '--', 'Linux bootstrap handoff arguments')
+    expected = args[1].split('|')
+    resolved = select(status(), beta_requested(args[3:], os.environ))
+    require(resolved is not None and list(resolved) == expected, 'EP243 offer changed before handoff')
+    require(os.uname().machine == 'x86_64', 'EP243 Linux x86_64 required')
+    fd = bootstrap_fd()
+    os.set_inheritable(fd, True)
+    keys = ('HOME','USER','LOGNAME','LANG','LC_ALL','TERM','COLORTERM','WALLET','WORKER','BACKEND','THREADS','POOL',
+            'QUBIC_WALLET','QUBIC_WORKER',
+            'CODED_WALLET','CODED_WORKER','CODED_WORKER_NAME','CODED_THREADS','CODED_BACKEND','CODED_POOL',
+            'CODED_HARDWARE_TUNE_REQUESTED_BACKEND','CODED_RUNTIME_POLICY_BACKEND','CODED_BETA_REQUESTED','CODED_BETA','BETA')
+    env = {key:os.environ[key] for key in keys if key in os.environ}
+    env['PATH'] = '/usr/bin:/bin'
+    os.execve('/usr/bin/python3', ['/usr/bin/python3','-I','-B',f'/proc/self/fd/{fd}',
+        '--public-linux-native2',*resolved,'--',*args[3:]], env)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as error:
+        print(f'ERROR: EP243 Linux bootstrap: {error}', file=sys.stderr)
+        sys.exit(69)
+PY_CODED_LINUX_NATIVE2
+)"
+  if coded_linux_offer="$(/usr/bin/python3 -I -B -c "$coded_linux_dispatch" probe "$@")"; then
+    exec /usr/bin/python3 -I -B -c "$coded_linux_dispatch" exec "$coded_linux_offer" -- "$@"
+  else
+    coded_linux_status=$?
+    [[ "$coded_linux_status" == 42 ]] || exit "$coded_linux_status"
+  fi
+  unset coded_linux_dispatch coded_linux_offer coded_linux_status
+fi
+
 # Delegate to the last proven public runner. Its own channel-aware updater still
 # returns to main/run.sh, so every real lifecycle restart resolves policy again.
 coded_v70_base="${TMPDIR:-/tmp}/coded-public-runner-${CODED_PUBLIC_RUNNER_BASE_COMMIT}.sh"
