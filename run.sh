@@ -431,15 +431,30 @@ def bootstrap_fd():
         os.close(directory)
 
 
-def headless_bindings(env):
+def headless_bindings(env, args=()):
     base = env.get('CODED_BASE_DIR')
     ticket = env.get('CODED_PARTNER_ADMISSION_FILE')
-    headless_gpu = ('CODED_HEADLESS_GPU_UUID','CODED_HEADLESS_EXPECTED_NAMESPACE','CODED_HEADLESS_RESOURCE_PROFILE')
-    require(not any(key in env for key in headless_gpu), 'protected Headless GPU owner handoff required')
+    require('CODED_HEADLESS_RESOURCE_PROFILE' not in env, 'grouped Headless GPU handoff is not supported')
+    gpu_keys = ('CODED_HEADLESS_GPU_UUID','CODED_HEADLESS_EXPECTED_NAMESPACE','CUDA_VISIBLE_DEVICES','CUDA_DEVICE_ORDER')
+    gpu = {key:env[key] for key in gpu_keys if key in env}
+    if base is not None and '-cuda' in args:
+        require(gpu, 'complete Direct Headless GPU bindings required')
+    if gpu:
+        require(set(gpu) == set(gpu_keys) and base is not None and ticket is None,
+                'complete Direct Headless GPU bindings required')
+        # The existing Direct V1 sender emits -cuda with optional channel flags.
+        # The receiver proves the namespace and already-held owner descriptors.
+        mode = [arg for arg in args if arg not in ('--beta','-beta','--latest','-latest')]
+        require(mode == ['-cuda'], 'explicit Direct Headless CUDA mode required')
+        uuid = gpu['CODED_HEADLESS_GPU_UUID']
+        namespace = gpu['CODED_HEADLESS_EXPECTED_NAMESPACE']
+        require(re.fullmatch(r'GPU-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', uuid)
+                and gpu['CUDA_VISIBLE_DEVICES'] == uuid and gpu['CUDA_DEVICE_ORDER'] == 'PCI_BUS_ID',
+                'exact Direct Headless GPU visibility required')
+        require(re.fullmatch(r'[1-9][0-9]{9}', namespace) and 2147483648 <= int(namespace) <= 4294967295,
+                'invalid Direct Headless GPU namespace')
     if base is None and ticket is None:
         return {}
-    require('CUDA_VISIBLE_DEVICES' not in env and 'CUDA_DEVICE_ORDER' not in env,
-            'protected Headless GPU owner handoff required')
     require(base and base.startswith('/') and not base.startswith('//')
             and os.path.normpath(base) == base and base.endswith('/runtime')
             and not any(ord(character) < 32 or ord(character) == 127 for character in base),
@@ -500,7 +515,7 @@ def headless_bindings(env):
         raise ValueError('Headless state or admission role unavailable') from None
     finally:
         os.close(directory)
-    bindings = {'CODED_BASE_DIR':base}
+    bindings = {'CODED_BASE_DIR':base, **gpu}
     if ticket is not None:
         bindings['CODED_PARTNER_ADMISSION_FILE'] = ticket
     return bindings
@@ -518,7 +533,7 @@ def main(args):
     resolved = select(status(), beta_requested(args[3:], os.environ))
     require(resolved is not None and list(resolved) == expected, 'EP243 offer changed before handoff')
     require(os.uname().machine == 'x86_64', 'EP243 Linux x86_64 required')
-    headless = headless_bindings(os.environ)
+    headless = headless_bindings(os.environ,args[3:])
     fd = bootstrap_fd()
     os.set_inheritable(fd, True)
     keys = ('HOME','USER','LOGNAME','LANG','LC_ALL','TERM','COLORTERM','WALLET','WORKER','BACKEND','THREADS','POOL',

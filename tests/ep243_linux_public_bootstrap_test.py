@@ -194,13 +194,51 @@ class PublicLinuxTests(unittest.TestCase):
                 DISPATCH['headless_bindings'](case)
             self.assertNotIn(str(state), str(failure.exception))
 
-    def test_bound_gpu_inputs_cannot_turn_into_an_unpinned_default(self):
+    def test_direct_single_gpu_cohort_reaches_only_the_protected_receiver(self):
+        pin = '|'.join(('beta', VERSION, COMMIT, DIGEST, '100000'))
+        uuid = 'GPU-12345678-9abc-4def-8123-456789abcdef'
+        gpu = {'CODED_HEADLESS_GPU_UUID':uuid, 'CUDA_VISIBLE_DEVICES':uuid,
+               'CUDA_DEVICE_ORDER':'PCI_BUS_ID', 'CODED_HEADLESS_EXPECTED_NAMESPACE':'2147483648'}
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name).resolve()/'runtime'
+            env = {'CODED_BASE_DIR':str(base), 'WORKER':'test-direct', 'WALLET':'A' * 60, **gpu}
+            with mock.patch.dict(DISPATCH, status=lambda:self.feed, bootstrap_fd=lambda:203), \
+                    mock.patch.object(os, 'uname', return_value=mock.Mock(machine='x86_64')), \
+                    mock.patch.object(os, 'set_inheritable') as hold, mock.patch.object(os, 'execve') as enter, \
+                    mock.patch.dict(os.environ, dict(env, UNREVIEWED_GPU_FD='231'), clear=True):
+                DISPATCH['main'](['exec', pin, '--', '--beta', '-cuda'])
+            hold.assert_called_once_with(203, True)
+            self.assertEqual(enter.call_args.args[2], dict(env, PATH='/usr/bin:/bin'))
+            self.assertEqual(enter.call_args.args[1][-3:], ['--','--beta','-cuda'])
+            self.assertFalse(base.exists(), 'dispatcher does not write the runtime root')
+
+    def test_partial_or_unsupported_gpu_cohort_stays_held(self):
+        uuid = 'GPU-12345678-9abc-4def-8123-456789abcdef'
+        gpu = {'CODED_HEADLESS_GPU_UUID':uuid, 'CUDA_VISIBLE_DEVICES':uuid,
+               'CUDA_DEVICE_ORDER':'PCI_BUS_ID', 'CODED_HEADLESS_EXPECTED_NAMESPACE':'2147483648'}
         with tempfile.TemporaryDirectory() as name:
             base = str(Path(name).resolve()/'runtime')
-            for field in ('CUDA_VISIBLE_DEVICES','CUDA_DEVICE_ORDER','CODED_HEADLESS_GPU_UUID',
-                          'CODED_HEADLESS_EXPECTED_NAMESPACE','CODED_HEADLESS_RESOURCE_PROFILE'):
-                with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'GPU owner handoff'):
-                    DISPATCH['headless_bindings']({'CODED_BASE_DIR':base, field:'fixture'})
+            env = {'CODED_BASE_DIR':base, **gpu}
+            for field in gpu:
+                with self.subTest(missing=field), self.assertRaisesRegex(ValueError, 'complete Direct Headless GPU'):
+                    DISPATCH['headless_bindings']({key:value for key,value in env.items() if key != field}, ['-cuda'])
+            for change,args,reason in (
+                ({'CUDA_VISIBLE_DEVICES':'0'}, ['-cuda'], 'GPU visibility'),
+                ({'CODED_HEADLESS_GPU_UUID':uuid.upper()}, ['-cuda'], 'GPU visibility'),
+                ({'CUDA_DEVICE_ORDER':'FASTEST_FIRST'}, ['-cuda'], 'GPU visibility'),
+                ({'CODED_HEADLESS_EXPECTED_NAMESPACE':'2147483647'}, ['-cuda'], 'GPU namespace'),
+                ({'CODED_HEADLESS_EXPECTED_NAMESPACE':'4294967296'}, ['-cuda'], 'GPU namespace'),
+                ({'CODED_HEADLESS_RESOURCE_PROFILE':'grouped'}, ['-cuda'], 'grouped Headless'),
+                ({'CODED_PARTNER_ADMISSION_FILE':str(Path(base).parent/'partner-admission')}, ['-cuda'], 'complete Direct Headless GPU'),
+                ({}, [], 'explicit Direct Headless CUDA'),
+                ({}, ['-avx2','-cuda'], 'explicit Direct Headless CUDA'),
+            ):
+                with self.subTest(change=change,args=args), self.assertRaisesRegex(ValueError, reason):
+                    DISPATCH['headless_bindings'](dict(env, **change), args)
+            with self.assertRaisesRegex(ValueError, 'complete Direct Headless GPU'):
+                DISPATCH['headless_bindings']({'CODED_BASE_DIR':base}, ['-cuda'])
+            with self.assertRaisesRegex(ValueError, 'complete Direct Headless GPU'):
+                DISPATCH['headless_bindings'](gpu, ['-cuda'])
 
     def test_missing_protected_receiver_is_terminal_before_legacy(self):
         pin = '|'.join(('latest', VERSION, COMMIT, DIGEST, '100000'))
