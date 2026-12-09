@@ -44,7 +44,7 @@ In HiveOS, open **Flight Sheet → Custom Miner → Expert Section** and use the
 | Pass | Leave empty |
 | Extra config arguments | Copy the JSON from Start Mining |
 
-Auto CPU with automatic threads uses `{}`. For a manual CPU thread count, the Auto CPU JSON uses `{"amountOfThreads":8}` as an example for eight threads.
+Auto CPU with automatic threads uses `{"amountOfThreads":0}`. For a manual CPU thread count, the Auto CPU JSON uses `{"amountOfThreads":8}` as an example for eight threads.
 
 ## Updates and support
 
