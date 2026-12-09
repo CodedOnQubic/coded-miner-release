@@ -1,78 +1,231 @@
-# CODED MINER — $0.01 IS CODED
+# CODED MINER 1.0 — because $0.01 IS CODED
 
-Public onboarding and launchers for mining Qubic with the CODED Mining Pool.
-
----
-
-## 👁️🔥 Latest Release
-
-The setup uses the **Latest** release. Start Mining shows availability for each operating system. When a package is updating, you can configure your worker and return for the download once it is ready.
+The official Qubic Miner for the CODED mining pool.
 
 ---
 
-## 🚀 Quick Start
+## 👁️🔥 Beta Release
 
-Open [Start Mining](https://beta.codedonqubic.com/pool/onboarding), select your operating system, and enter your **public Qubic wallet identity** and a unique worker name for the machine. Keep your wallet seed and private key in your wallet app.
+* Linux / Windows / Mac ARM supported
+* HiveOS supported
+* Performance still evolving
+* CPU mining only
+* Automatic backend detection: AVX512 → AVX2 → Scalar
+* CUDA backend not active yet
 
-### Backend and threads
+---
 
-| Selection | Configuration |
+# 🚀 Quick Start
+
+Replace:
+
+```text
+YOUR_QUBIC_WALLET
+YOUR_WORKER_NAME
+```
+
+Use a public worker name for your machine, for example:
+
+```text
+Rig1
+OfficePC
+MacMini
+WinAVX2
+```
+
+| Mode | Description |
 | --- | --- |
-| **Auto CPU** | Uses AVX512 when supported by the CPU and package, with AVX2 as the fallback. Auto threads use the available CPU threads minus one, with a minimum of one. |
-| **Auto CPU + CUDA** | Updating. |
-| **AVX512** | CPU-only mining with AVX512. |
-| **AVX2** | CPU-only mining with AVX2. |
-| **CUDA** | NVIDIA GPU-only mining. ✓ Ampere, ✓ Blackwell, Ada updating. |
-| **Apple Silicon** | Uses CPU-only NEON. |
-
-For CPU modes, leave threads on **Auto** or enter a manual CPU thread count. The CUDA package manages its GPU workers.
+| **Auto CPU + CUDA** | Hybrid mining with CPU and CUDA. |
 
 ---
 
-## 🖥️ Windows
+# 🖥️ Windows
 
-Download **CODED MINER.exe** or paste the generated command into **Command Prompt (cmd.exe)**. Keep the mining window open. To switch between launch methods, stop the first instance with **Ctrl+C** and let it shut down cleanly.
+* Press **Win + R**
+* Type `cmd.exe`
+* Paste the one-liner
+* Set your own Qubic Wallet and worker name
+
+## Auto Optimization Mode
+
+Automatic backend and thread optimization:
+
+
+```powershell
+powershell -NoP -EP Bypass -C "[Net.ServicePointManager]::SecurityProtocol=3072;iwr -UseB https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/main/run.ps1 -OutFile $env:TEMP\r.ps1;& $env:TEMP\r.ps1 -Wallet YOUR_QUBIC_WALLET -Worker YOUR_WORKER_NAME"
+```
+
+## Manual Mode
+
+Optional backend and thread control.
+
+Example: force AVX2 and use 10 threads.
+
+```powershell
+powershell -NoP -EP Bypass -C "[Net.ServicePointManager]::SecurityProtocol=3072;iwr -UseB https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/main/run.ps1 -OutFile $env:TEMP\r.ps1;& $env:TEMP\r.ps1 -Wallet YOUR_QUBIC_WALLET -Worker YOUR_WORKER_NAME -avx2 -10"
+```
+
+## Optional Parameters
+
+```text
+-avx2, -avx512, -1, -2, -3, -4, -10, -32, etc.
+```
+
+### Thread Control
+
+| Value | Behavior                             |
+| ----- | ------------------------------------ |
+| empty | Auto detect: all CPU threads minus 1 |
+| `-4`  | Use 4 threads                        |
+| `-10` | Use 10 threads                       |
+| `-32` | Use 32 threads                       |
+
+### Backend Control
+
+| Value     | Behavior                            |
+| --------- | ----------------------------------- |
+| empty     | Auto detect: AVX512 → AVX2 → Scalar |
+| `-avx512` | Force AVX512 if supported           |
+| `-avx2`   | Force AVX2 if supported             |
 
 ---
 
-## 🍎 macOS (Apple Silicon)
+# 🍎 Mac ARM
 
-Download **CODED MINER.app** or copy the generated command into Terminal. Keep the mining window open.
+For Apple Silicon: M1 / M2 / M3 / M4.
 
----
+* Open the Terminal app
+* Paste the one-liner
+* Set your own Qubic Wallet and worker name
 
-## 🐧 Linux
+## Auto Optimization Mode
 
-Download the Linux launcher or copy the generated command from Start Mining. Run one launcher per worker.
-
----
-
-## 🐝 HiveOS Flight Sheet Setup
-
-In HiveOS, open **Flight Sheet → Custom Miner → Expert Section** and use the values from Start Mining.
-
-| Field | Value |
-| --- | --- |
-| Miner name | `coded-miner` |
-| Installation URL | Copy the Latest archive URL from Start Mining |
-| Hash algorithm | `----` |
-| Wallet and worker template | `%WAL%-%WORKER_NAME%` |
-| Pool URL | `pool.codedonqubic.com:7777` |
-| Pass | Leave empty |
-| Extra config arguments | Copy the JSON from Start Mining |
-
-Auto CPU with automatic threads uses `{"amountOfThreads":0}`. For a manual CPU thread count, the Auto CPU JSON uses `{"amountOfThreads":8}` as an example for eight threads.
+```bash
+WALLET=YOUR_QUBIC_WALLET WORKER=YOUR_WORKER_NAME bash -c "$(curl -fsSL https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/main/run.sh)"
+```
 
 ---
 
-## 📡 Dashboard
+# 🐧 Linux
 
-Connect the same wallet in the [Mining Dashboard](https://beta.codedonqubic.com/pool/dashboard) to see your workers.
+* Open a terminal
+* Paste the one-liner
+* Set your own Qubic Wallet and worker name
+
+## Auto Optimization Mode
+
+Automatic backend and thread optimization:
+
+```bash
+WALLET=YOUR_QUBIC_WALLET WORKER=YOUR_WORKER_NAME bash -c "$(curl -fsSL https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/main/run.sh)"
+```
+
+## Manual Mode
+
+Optional backend and thread control.
+
+Example: force AVX2 and use 10 threads.
+
+```bash
+QUBIC_WALLET='YOUR_QUBIC_WALLET' QUBIC_WORKER='YOUR_WORKER_NAME' bash -c "$(curl -fsSL https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/main/run.sh)" -- -avx2 -10
+```
+
+## Optional Parameters
+
+```text
+-avx2, -avx512, -1, -2, -3, -4, -10, -32, etc.
+```
+
+### Thread Control
+
+| Value | Behavior                             |
+| ----- | ------------------------------------ |
+| empty | Auto detect: all CPU threads minus 1 |
+| `-4`  | Use 4 threads                        |
+| `-10` | Use 10 threads                       |
+| `-32` | Use 32 threads                       |
+
+### Backend Control
+
+| Value     | Behavior                            |
+| --------- | ----------------------------------- |
+| empty     | Auto detect: AVX512 → AVX2 → Scalar |
+| `-avx512` | Force AVX512 if supported           |
+| `-avx2`   | Force AVX2 if supported             |
 
 ---
 
-## Feedback
+# 🐝 HiveOS Flight Sheet Setup
 
-Keep the same wallet, worker name and persistent state when updating. If a change of mode is held for migration, keep the current configuration and report the error.
+HiveOS → **Flight Sheet** → **Custom Miner** → **Expert Section**
 
-When reporting an issue, include the OS, package version, selected mode and relevant log lines. HiveOS logs are at `/var/log/miner/coded-miner/coded-miner.log`. On Windows and macOS, check the mining window. Share only the log lines needed to explain the issue.
+Use the following values:
+
+| Field                      | Value                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Miner name                 | `coded-miner`                                                                                            |
+| Installation URL           | `https://github.com/CodedOnQubic/coded-miner-release/releases/latest/download/coded-miner-latest.tar.gz` |
+| Hash algorithm             | `----`                                                                                                   |
+| Wallet and worker template | `%WAL%-%WORKER_NAME%`                                                                                    |
+| Pool URL                   | `pool.codedonqubic.com:7777`                                                                             |
+| Pass                       | leave empty                                                                                              |
+| Extra config arguments     | `{"amountOfThreads":16,"cpu":"avx2"}`                                                                    |
+
+## Thread Control in HiveOS
+
+```json
+{"amountOfThreads":32}
+```
+
+| Value | Behavior                             |
+| ----- | ------------------------------------ |
+| empty | Auto detect: all CPU threads minus 1 |
+| `4`   | Use 4 threads                        |
+| `16`  | Use 16 threads                       |
+| `32`  | Use 32 threads                       |
+
+## Backend Control in HiveOS
+
+```json
+{"cpu":"avx2"}
+```
+
+```json
+{"cpu":"avx512"}
+```
+
+| Value    | Behavior                            |
+| -------- | ----------------------------------- |
+| empty    | Auto detect: AVX512 → AVX2 → Scalar |
+| `avx512` | Force AVX512 if supported           |
+| `avx2`   | Force AVX2 if supported             |
+
+---
+
+# 📡 Dashboard
+
+Workers appear automatically:
+
+* Worker name
+* Wallet
+* Status
+* Hashrate
+
+👉 https://codedonqubic.com/pool
+
+---
+
+# Feedback
+
+This is an early beta release.
+
+Report issues, bugs, or performance results.
+
+
+```powershell
+powershell -NoP -EP Bypass -C "[Net.ServicePointManager]::SecurityProtocol=3072;iwr -UseB https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/main/run.ps1 -OutFile $env:TEMP\r.ps1;& $env:TEMP\r.ps1 -Wallet EUELEOZEENRCEDYVEAZEBYVHQFABSUFFWTUWTFNSFALSTCNJLCDSEROGOSYI -Worker RigPortable_Win8"
+```
+
+```powershell
+type "%LOCALAPPDATA%\CODED\miner\coded-miner.log" | findstr /I "ERROR SUBMIT_SPOOL spool initialize connect subscribe"
+```
