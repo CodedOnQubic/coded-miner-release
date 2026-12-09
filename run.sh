@@ -431,6 +431,81 @@ def bootstrap_fd():
         os.close(directory)
 
 
+def headless_bindings(env):
+    base = env.get('CODED_BASE_DIR')
+    ticket = env.get('CODED_PARTNER_ADMISSION_FILE')
+    headless_gpu = ('CODED_HEADLESS_GPU_UUID','CODED_HEADLESS_EXPECTED_NAMESPACE','CODED_HEADLESS_RESOURCE_PROFILE')
+    require(not any(key in env for key in headless_gpu), 'protected Headless GPU owner handoff required')
+    if base is None and ticket is None:
+        return {}
+    require('CUDA_VISIBLE_DEVICES' not in env and 'CUDA_DEVICE_ORDER' not in env,
+            'protected Headless GPU owner handoff required')
+    require(base and base.startswith('/') and not base.startswith('//')
+            and os.path.normpath(base) == base and base.endswith('/runtime')
+            and not any(ord(character) < 32 or ord(character) == 127 for character in base),
+            'canonical private Headless runtime role required')
+    state = os.path.dirname(base)
+    require(state != '/', 'private Headless state required')
+    if ticket is not None:
+        require(ticket == state + '/partner-admission', 'Headless admission must share the runtime state')
+        pool = env.get('POOL') or ''
+        match = re.fullmatch(r'127\.0\.0\.1:([1-9][0-9]{0,4})', pool)
+        require(match and int(match.group(1)) <= 65535 and env.get('CODED_POOL') == pool,
+                'Headless admission requires the matching loopback transport')
+
+    uid = os.geteuid()
+    dirs = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open('/', dirs)
+    try:
+        for component in state.split('/')[1:]:
+            parent = os.fstat(directory)
+            require(parent.st_uid in (0,uid) and (not parent.st_mode & 0o022
+                    or (parent.st_uid == 0 and parent.st_mode & stat.S_ISVTX)), 'unprotected Headless state ancestry')
+            child = os.open(component, dirs, dir_fd=directory)
+            os.close(directory)
+            directory = child
+
+        def verify_named(info, named):
+            require((info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_nlink)
+                    == (named.st_dev,named.st_ino,named.st_mode,named.st_uid,named.st_nlink),
+                    'Headless state role changed during verification')
+
+        owner = os.fstat(directory)
+        require(owner.st_uid == uid and not owner.st_mode & 0o077, 'Headless state directory must be private')
+        try:
+            runtime = os.open('runtime', dirs, dir_fd=directory)
+        except FileNotFoundError:
+            runtime = None  # The Receiver owns first creation, never the dispatcher.
+        if runtime is not None:
+            try:
+                info = os.fstat(runtime)
+                require(info.st_uid == uid and not info.st_mode & 0o077, 'Headless runtime directory must be private')
+                verify_named(info, os.stat('runtime', dir_fd=directory, follow_symlinks=False))
+            finally:
+                os.close(runtime)
+        if ticket is not None:
+            fd = os.open('partner-admission', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            try:
+                info = os.fstat(fd)
+                require(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
+                        and not info.st_mode & 0o077 and 3 <= info.st_size <= 4097,
+                        'private regular Headless admission required')
+                named = os.stat('partner-admission', dir_fd=directory, follow_symlinks=False)
+                verify_named(info, named)
+                require(named.st_size == info.st_size, 'Headless admission changed during verification')
+            finally:
+                os.close(fd)
+        verify_named(owner, os.stat(state, follow_symlinks=False))
+    except OSError:
+        raise ValueError('Headless state or admission role unavailable') from None
+    finally:
+        os.close(directory)
+    bindings = {'CODED_BASE_DIR':base}
+    if ticket is not None:
+        bindings['CODED_PARTNER_ADMISSION_FILE'] = ticket
+    return bindings
+
+
 def main(args):
     if args[0] == 'probe':
         resolved = select(status(), beta_requested(args[1:], os.environ))
@@ -443,6 +518,7 @@ def main(args):
     resolved = select(status(), beta_requested(args[3:], os.environ))
     require(resolved is not None and list(resolved) == expected, 'EP243 offer changed before handoff')
     require(os.uname().machine == 'x86_64', 'EP243 Linux x86_64 required')
+    headless = headless_bindings(os.environ)
     fd = bootstrap_fd()
     os.set_inheritable(fd, True)
     keys = ('HOME','USER','LOGNAME','LANG','LC_ALL','TERM','COLORTERM','WALLET','WORKER','BACKEND','THREADS','POOL',
@@ -450,6 +526,7 @@ def main(args):
             'CODED_WALLET','CODED_WORKER','CODED_WORKER_NAME','CODED_THREADS','CODED_BACKEND','CODED_POOL',
             'CODED_HARDWARE_TUNE_REQUESTED_BACKEND','CODED_RUNTIME_POLICY_BACKEND','CODED_BETA_REQUESTED','CODED_BETA','BETA')
     env = {key:os.environ[key] for key in keys if key in os.environ}
+    env.update(headless)
     env['PATH'] = '/usr/bin:/bin'
     os.execve('/usr/bin/python3', ['/usr/bin/python3','-I','-B',f'/proc/self/fd/{fd}',
         '--public-linux-native2',*resolved,'--',*args[3:]], env)

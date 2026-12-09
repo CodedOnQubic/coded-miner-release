@@ -116,6 +116,92 @@ class PublicLinuxTests(unittest.TestCase):
             '--public-linux-native2','latest',VERSION,COMMIT,DIGEST,'100000','--',*argv])
         self.assertEqual(enter.call_args.args[2], {'WORKER':'test-worker','CODED_BETA':'yes','PATH':'/usr/bin:/bin'})
 
+    def test_headless_direct_and_qc_use_only_their_private_state_roles(self):
+        pin = '|'.join(('beta', VERSION, COMMIT, DIGEST, '100000'))
+        with tempfile.TemporaryDirectory() as name:
+            state = Path(name).resolve()
+            base = state / 'runtime'
+            ticket = state / 'partner-admission'
+            ticket.write_bytes(b'local.fixture\n')
+            ticket.chmod(0o600)
+            for qc in (False, True):
+                with self.subTest(qc=qc):
+                    environment = {'CODED_BASE_DIR':str(base), 'WORKER':'headless-fixture', 'CODED_BETA_REQUESTED':'1',
+                                   'POOL':'127.0.0.1:7591' if qc else 'pool.example.invalid:7777'}
+                    environment['CODED_POOL'] = environment['POOL']
+                    if qc:
+                        environment['CODED_PARTNER_ADMISSION_FILE'] = str(ticket)
+                    with mock.patch.dict(DISPATCH, status=lambda:self.feed, bootstrap_fd=lambda:203), \
+                            mock.patch.object(os, 'uname', return_value=mock.Mock(machine='x86_64')), \
+                            mock.patch.object(os, 'set_inheritable'), mock.patch.object(os, 'execve') as enter, \
+                            mock.patch.object(os, 'read', side_effect=AssertionError('no ticket-byte reads')), \
+                            mock.patch.dict(os.environ, dict(environment, UNREVIEWED_SECRET='ignored'), clear=True):
+                        DISPATCH['main'](['exec', pin, '--', '--beta', '-avx2'])
+                    self.assertEqual(enter.call_args.args[2], dict(environment, PATH='/usr/bin:/bin'))
+                    self.assertNotIn(str(ticket), enter.call_args.args[1])
+                    self.assertFalse(base.exists(), 'dispatcher does not write the runtime root')
+            base.mkdir(mode=0o700)
+            self.assertEqual(DISPATCH['headless_bindings']({'CODED_BASE_DIR':str(base)}), {'CODED_BASE_DIR':str(base)})
+
+    def test_unsafe_headless_roles_never_reach_the_receiver(self):
+        pin = '|'.join(('beta', VERSION, COMMIT, DIGEST, '100000'))
+        with tempfile.TemporaryDirectory() as name:
+            state = Path(name).resolve()
+            base = state / 'runtime'
+            case = {'CODED_BASE_DIR':str(base),'POOL':'127.0.0.1:7591','CODED_POOL':'127.0.0.1:7591',
+                    'CODED_PARTNER_ADMISSION_FILE': str(state / 'other-state' / 'partner-admission')}
+            with mock.patch.dict(DISPATCH, status=lambda:self.feed, bootstrap_fd=mock.Mock()) as api, \
+                    mock.patch.object(os, 'uname', return_value=mock.Mock(machine='x86_64')), \
+                    mock.patch.dict(os.environ, case, clear=True):
+                with self.assertRaisesRegex(ValueError, 'share the runtime state'):
+                    api['main'](['exec', pin, '--', '--beta'])
+                api['bootstrap_fd'].assert_not_called()
+            case['CODED_PARTNER_ADMISSION_FILE'] = str(state/'partner-admission')
+            with self.assertRaisesRegex(ValueError, 'matching loopback transport'):
+                DISPATCH['headless_bindings'](dict(case, POOL='pool.example.invalid:7777'))
+            with self.assertRaisesRegex(ValueError, 'private Headless runtime role'):
+                DISPATCH['headless_bindings'](dict(case, CODED_BASE_DIR=str(state)+'/./runtime'))
+            with self.assertRaisesRegex(ValueError, 'private Headless runtime role'):
+                DISPATCH['headless_bindings']({'CODED_PARTNER_ADMISSION_FILE':case['CODED_PARTNER_ADMISSION_FILE']})
+            state.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, 'state directory must be private'):
+                DISPATCH['headless_bindings'](case)
+            state.chmod(0o700)
+            base.mkdir(mode=0o755)
+            with self.assertRaisesRegex(ValueError, 'runtime directory must be private'):
+                DISPATCH['headless_bindings'](case)
+            base.rmdir()
+            base.symlink_to(state)
+            with self.assertRaisesRegex(ValueError, 'role unavailable'):
+                DISPATCH['headless_bindings'](case)
+            base.unlink()
+            ticket = state / 'partner-admission'
+            ticket.write_bytes(b'local.fixture\n')
+            ticket.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, 'private regular Headless admission'):
+                DISPATCH['headless_bindings'](case)
+            ticket.chmod(0o600)
+            ticket.write_bytes(b'..')
+            with self.assertRaisesRegex(ValueError, 'private regular Headless admission'):
+                DISPATCH['headless_bindings'](case)
+            ticket.write_bytes(b'local.fixture\n')
+            os.link(ticket, state / 'extra-link')
+            with self.assertRaisesRegex(ValueError, 'private regular Headless admission'):
+                DISPATCH['headless_bindings'](case)
+            ticket.unlink()
+            ticket.symlink_to(state / 'extra-link')
+            with self.assertRaisesRegex(ValueError, 'role unavailable') as failure:
+                DISPATCH['headless_bindings'](case)
+            self.assertNotIn(str(state), str(failure.exception))
+
+    def test_bound_gpu_inputs_cannot_turn_into_an_unpinned_default(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = str(Path(name).resolve()/'runtime')
+            for field in ('CUDA_VISIBLE_DEVICES','CUDA_DEVICE_ORDER','CODED_HEADLESS_GPU_UUID',
+                          'CODED_HEADLESS_EXPECTED_NAMESPACE','CODED_HEADLESS_RESOURCE_PROFILE'):
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, 'GPU owner handoff'):
+                    DISPATCH['headless_bindings']({'CODED_BASE_DIR':base, field:'fixture'})
+
     def test_missing_protected_receiver_is_terminal_before_legacy(self):
         pin = '|'.join(('latest', VERSION, COMMIT, DIGEST, '100000'))
         with mock.patch.dict(DISPATCH, status=lambda: self.feed,
