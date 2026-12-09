@@ -13,10 +13,13 @@ The setup uses the **Latest** release. Start Mining shows availability for each 
 | Selection | Configuration |
 | --- | --- |
 | **Auto CPU** | Uses AVX512 when supported by the CPU and package, with AVX2 as the fallback. Auto threads use the available CPU threads minus one, with a minimum of one. |
-| **Auto CPU + GPU** | Available once qualified for your platform. Prefers AVX512 with compatible NVIDIA CUDA, then AVX2 with compatible CUDA. If no compatible CUDA device is available, uses Auto CPU. |
+| **Auto CPU + CUDA** | Updating. |
+| **AVX512** | CPU-only mining with AVX512. |
+| **AVX2** | CPU-only mining with AVX2. |
+| **CUDA** | NVIDIA GPU-only mining. ✓ Ampere, ✓ Blackwell, Ada updating. |
 | **Apple Silicon** | Uses CPU-only NEON. |
 
-Leave threads on **Auto** or enter a manual CPU thread count. The package manages GPU workers separately.
+For CPU modes, leave threads on **Auto** or enter a manual CPU thread count. The CUDA package manages its GPU workers.
 
 ## Linux
 
