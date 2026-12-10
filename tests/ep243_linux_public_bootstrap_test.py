@@ -88,6 +88,28 @@ class PublicLinuxTests(unittest.TestCase):
             self.assertNotIn('--location', options)
             self.assertEqual(command.call_args.kwargs['env']['PATH'], '/usr/bin:/bin')
 
+    def test_authority_accepts_the_deployed_channel_status_without_top_level_ok(self):
+        response = dict(self.feed, marker='M1091V50O_FINAL_CHANNEL_STATUS_AFTER_PROMOTION')
+        response.pop('ok')
+        with mock.patch.object(subprocess, 'check_output', return_value=json.dumps(response).encode() + b'200'):
+            status = DISPATCH['status']()
+            self.assertEqual(DISPATCH['select'](status, True), ('beta', VERSION, COMMIT, DIGEST, '100000'))
+            self.assertEqual(DISPATCH['select'](status, False), ('latest', VERSION, COMMIT, DIGEST, '100000'))
+        for invalid in (
+                dict(response, ok=False),
+                dict(response, marker='unknown', ok=True),
+                {key: value for key, value in response.items() if key != 'linux_latest'}):
+            with self.subTest(invalid=invalid):
+                with mock.patch.object(subprocess, 'check_output', return_value=json.dumps(invalid).encode() + b'200'):
+                    with self.assertRaisesRegex(ValueError, 'invalid release channel response'):
+                        DISPATCH['status']()
+
+    def test_authority_accepts_the_legacy_success_envelope(self):
+        response = dict(self.feed, marker='M1091V49B_BETA_DEV_FLOW_API', beta=None)
+        response.pop('linux_latest')
+        with mock.patch.object(subprocess, 'check_output', return_value=json.dumps(response).encode() + b'200'):
+            self.assertIsNone(DISPATCH['select'](DISPATCH['status'](), False))
+
     def test_dispatch_requires_same_offer_and_same_channel_before_protected_read(self):
         pin = '|'.join(('latest', VERSION, COMMIT, DIGEST, '100000'))
         changed = deepcopy(self.feed)

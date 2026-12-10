@@ -307,6 +307,8 @@ BOOTSTRAP = 'native2-public-bootstrap.py'
 ASSET = 'coded-miner-beta-latest.tar.gz'
 PROFILE = 'anthill-v1306-unified-beta'
 READY = {'completed', 'complete', 'ok', 'ready', 'published', 'active'}
+CHANNEL_STATUS_MARKER = 'M1091V50O_FINAL_CHANNEL_STATUS_AFTER_PROMOTION'
+LEGACY_STATUS_MARKER = 'M1091V49B_BETA_DEV_FLOW_API'
 
 
 def require(condition, reason):
@@ -329,7 +331,15 @@ def status():
         '--write-out', '%{http_code}', API], timeout=12, env={'PATH':'/usr/bin:/bin', 'LC_ALL':'C'})
     require(len(raw) <= LIMIT + 3 and raw[-3:] == b'200', 'release channel HTTP status')
     value = json.loads(raw[:-3], object_pairs_hook=unique)
-    require(type(value) is dict and value.get('ok') is True, 'invalid release channel response')
+    require(type(value) is dict and type(value.get('public_latest')) is dict and 'beta' in value,
+            'invalid release channel response')
+    marker = value.get('marker')
+    if marker == CHANNEL_STATUS_MARKER:
+        require('linux_latest' in value and value.get('ok', True) is True,
+                'invalid release channel response')
+    else:
+        require(marker == LEGACY_STATUS_MARKER and value.get('ok') is True,
+                'invalid release channel response')
     return value
 
 
