@@ -90,6 +90,18 @@ class PublicLinuxTests(unittest.TestCase):
             self.assertNotIn('--location', options)
             self.assertEqual(command.call_args.kwargs['env']['PATH'], '/usr/bin:/bin')
 
+    def test_missing_or_unusable_system_curl_stops_before_provisioning(self):
+        for error in (FileNotFoundError(errno.ENOENT, 'fixture'), PermissionError(errno.EACCES, 'fixture')):
+            with self.subTest(error=type(error).__name__), \
+                    mock.patch.object(subprocess, 'check_output', side_effect=error) as command, \
+                    mock.patch.dict(DISPATCH, bootstrap_fd=mock.Mock()) as api:
+                pin = '|'.join(('beta', VERSION, COMMIT, DIGEST, '100000'))
+                with self.assertRaisesRegex(ValueError, 'Install your Linux distribution'):
+                    api['main'](['exec', pin, '--', '--beta'])
+                self.assertEqual(command.call_args.args[0][0], '/usr/bin/curl')
+                self.assertEqual(command.call_count, 1)
+                api['bootstrap_fd'].assert_not_called()
+
     def test_authority_accepts_the_deployed_channel_status_without_top_level_ok(self):
         response = dict(self.feed, marker='M1091V50O_FINAL_CHANNEL_STATUS_AFTER_PROMOTION')
         response.pop('ok')

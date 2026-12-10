@@ -823,10 +823,14 @@ def unique(pairs):
 
 
 def status():
-    raw = subprocess.check_output(['/usr/bin/curl', '--disable', '--fail', '--silent',
-        '--show-error', '--proxy', '', '--noproxy', '*', '--proto', '=https',
-        '--connect-timeout', '5', '--max-time', '10', '--max-filesize', str(LIMIT),
-        '--write-out', '%{http_code}', API], timeout=12, env={'PATH':'/usr/bin:/bin', 'LC_ALL':'C'})
+    try:
+        raw = subprocess.check_output(['/usr/bin/curl', '--disable', '--fail', '--silent',
+            '--show-error', '--proxy', '', '--noproxy', '*', '--proto', '=https',
+            '--connect-timeout', '5', '--max-time', '10', '--max-filesize', str(LIMIT),
+            '--write-out', '%{http_code}', API], timeout=12, env={'PATH':'/usr/bin:/bin', 'LC_ALL':'C'})
+    except (FileNotFoundError, PermissionError) as error:
+        raise ValueError("System curl is missing or not executable at /usr/bin/curl. "
+                         "Install your Linux distribution's curl package.") from error
     require(len(raw) <= LIMIT + 3 and raw[-3:] == b'200', 'release channel HTTP status')
     value = json.loads(raw[:-3], object_pairs_hook=unique)
     require(type(value) is dict and type(value.get('public_latest')) is dict and 'beta' in value,
