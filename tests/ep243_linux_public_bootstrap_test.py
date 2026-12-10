@@ -1,10 +1,12 @@
 import contextlib
 from copy import deepcopy
+import errno
 import io
 import json
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -309,6 +311,116 @@ class PublicLinuxTests(unittest.TestCase):
                         contextlib.suppress(SystemExit):
                     exec(selection, {})
                 self.assertEqual(out.getvalue().split('|',1)[0].strip(),expect)
+
+
+
+@unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0, 'isolated Linux root filesystem required')
+class FirstReceiverInstallTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.opt = self.root / 'opt'
+        self.opt.mkdir(mode=0o755)
+        self.installed = self.opt / 'coded-miner'
+        actual_open = os.open
+
+        def isolated_open(path, flags, *args, **kwargs):
+            return actual_open(self.root if path == '/' else path, flags, *args, **kwargs)
+
+        opening = mock.patch.object(os, 'open', side_effect=isolated_open)
+        opening.start()
+        self.addCleanup(opening.stop)
+
+    def start(self):
+        return DISPATCH['bootstrap_fd']()
+
+    def test_exact_cold_install_and_idempotent_restart(self):
+        fd = self.start()
+        self.addCleanup(os.close, fd)
+        original = self.installed.stat()
+        expected = DISPATCH['embedded_receiver']()
+        self.assertEqual(len(expected), 11)
+        for name, raw in expected.items():
+            self.assertEqual((self.installed / name).read_bytes(), raw)
+        self.assertEqual(os.fstat(fd).st_ino, (self.installed / DISPATCH['BOOTSTRAP']).stat().st_ino)
+        store = self.installed / DISPATCH['RECEIVER_STORE']
+        self.assertEqual(list(store.iterdir()), [])
+        candidate = store / 'beta-previous'
+        candidate.mkdir()
+        with mock.patch.dict(DISPATCH, embedded_receiver=mock.Mock(side_effect=AssertionError('unexpected rewrite'))):
+            os.close(self.start())
+        self.assertTrue(candidate.is_dir())
+        self.assertEqual(self.installed.stat().st_ino, original.st_ino)
+        self.assertEqual(list(self.opt.iterdir()), [self.installed])
+
+    def test_unprotected_parent_and_unprivileged_first_install(self):
+        self.opt.chmod(0o777)
+        with self.assertRaisesRegex(ValueError, 'unprotected Linux bootstrap directory'):
+            self.start()
+        self.opt.chmod(0o755)
+        with mock.patch.object(os, 'geteuid', return_value=1000):
+            with self.assertRaisesRegex(ValueError, 'requires root'):
+                self.start()
+        self.assertEqual(list(self.opt.iterdir()), [])
+
+    def test_partial_and_symlink_targets_are_preserved(self):
+        self.installed.mkdir()
+        marker = self.installed / 'foreign'
+        marker.write_bytes(b'old')
+        with self.assertRaises(FileNotFoundError):
+            self.start()
+        self.assertEqual(marker.read_bytes(), b'old')
+        self.installed.rename(self.opt / 'foreign-dir')
+        self.installed.symlink_to(self.opt / 'foreign-dir')
+        with self.assertRaises(OSError):
+            self.start()
+        self.assertTrue(self.installed.is_symlink())
+
+    def test_modified_helper_and_extra_root_member_are_refused(self):
+        os.close(self.start())
+        extra = self.installed / 'unknown'
+        extra.touch()
+        with self.assertRaisesRegex(ValueError, 'foreign Linux receiver entries'):
+            self.start()
+        extra.unlink()
+        helper = self.installed / 'core243_public_package.py'
+        helper.chmod(0o644)
+        helper.write_bytes(b'changed original')
+        with self.assertRaisesRegex(ValueError, 'Linux receiver tool SHA mismatch'):
+            self.start()
+        self.assertEqual(helper.read_bytes(), b'changed original')
+
+    def test_failed_activation_rolls_back_only_fresh_scratch(self):
+        unrelated = self.opt / 'do-not-touch'
+        unrelated.touch()
+        with mock.patch.dict(DISPATCH, activate_receiver=mock.Mock(side_effect=OSError(errno.ENOSPC, 'fixture'))):
+            with self.assertRaises(OSError) as error:
+                self.start()
+        self.assertEqual(error.exception.errno, errno.ENOSPC)
+        self.assertEqual(list(self.opt.iterdir()), [unrelated])
+
+    def test_atomic_passthrough_refuses_even_empty_competing_directory(self):
+        original_activate = DISPATCH['activate_receiver']
+        created = []
+
+        def race(parent, stage):
+            self.installed.mkdir()
+            created.append(self.installed.stat().st_ino)
+            original_activate(parent, stage)
+
+        with mock.patch.dict(DISPATCH, activate_receiver=race):
+            with self.assertRaises(FileNotFoundError):
+                self.start()
+        self.assertEqual(self.installed.stat().st_ino, created[0])
+        self.assertEqual(list(self.installed.iterdir()), [])
+        self.assertEqual(list(self.opt.iterdir()), [self.installed])
+
+    def test_corrupted_bundle_never_creates_target_or_scratch(self):
+        with mock.patch.dict(DISPATCH, RECEIVER_BUNDLE_SHA256='0' * 64):
+            with self.assertRaisesRegex(ValueError, 'Linux receiver bundle SHA mismatch'):
+                self.start()
+        self.assertEqual(list(self.opt.iterdir()), [])
 
 
 if __name__ == '__main__':
