@@ -62,6 +62,15 @@ class PublicLinuxTests(unittest.TestCase):
         self.feed['beta'] = None
         self.assertEqual(select(self.feed, True), ('latest', VERSION, COMMIT, DIGEST, '100000'))
 
+    def test_qc_uses_only_the_scoped_latest_and_never_uses_beta_or_legacy(self):
+        selected = DISPATCH['selected_offer']
+        self.assertEqual(selected(self.feed, ('-qc', '--beta', '-cuda'), {'BETA': 'yes'}),
+                         ('latest', VERSION, COMMIT, DIGEST, '100000'))
+        self.feed['linux_latest'] = None
+        with self.assertRaisesRegex(ValueError, 'wrong EP243 Linux channel or release profile'):
+            selected(self.feed, ('-qc', '-cuda'), {})
+        self.assertEqual(selected(self.feed, ('--beta', '-cuda'), {})[0], 'beta')
+
     def test_legacy_releases_keep_the_same_selection(self):
         self.feed.pop('linux_latest')
         self.feed['beta'] = None

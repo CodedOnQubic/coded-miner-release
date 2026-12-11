@@ -41,6 +41,7 @@ for coded_mac_arg in "$@"; do
     coded_mac_backend_value=0
   fi
   case "$coded_mac_arg" in -beta|--beta) coded_mac_native_beta=1 ;; -latest|--latest) coded_mac_native_beta=0 ;; esac
+  if [[ "$coded_mac_arg" == -qc ]]; then coded_mac_native_request=1; fi
   case "$coded_mac_arg" in --backend=mac|--backend=neon) coded_mac_native_request=1 ;; --backend) coded_mac_backend_value=1 ;; esac
 done
 # Apple Silicon Beta bootstraps before any host Python lookup.
@@ -50,8 +51,8 @@ if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 && ( "$coded_mac_native_
     echo 'MACOS_BOOTSTRAP_QUALIFICATION_OVERRIDE=1'
     exec /bin/bash "$CODED_MAC_BOOTSTRAP_LOCAL" "$@"
   fi
-  mac_bootstrap_commit=883451a43f7ffeb47c09799a6b59621b865d173f
-  mac_bootstrap_sha=7b8613fdc5a7fb06425d4e2da05761acdbb05e01acaa6af8e0d4098c71b4995d
+  mac_bootstrap_commit=8ce65c226d86398bea86aa2312d47140ae228a55
+  mac_bootstrap_sha=dee71042f2cf243da23511c7a4548ed0c1ae8af41240466066c833e8e8286345
   mac_bootstrap_dir="$HOME/.coded-miner/bootstrap"
   umask 077
   mkdir -p "$mac_bootstrap_dir"
@@ -1154,7 +1155,7 @@ def headless_bindings(env, args=()):
                 'complete Direct Headless GPU bindings required')
         # The existing Direct V1 sender emits -cuda with optional channel flags.
         # The receiver proves the namespace and already-held owner descriptors.
-        mode = [arg for arg in args if arg not in ('--beta','-beta','--latest','-latest')]
+        mode = [arg for arg in args if arg not in ('--beta','-beta','--latest','-latest','-qc')]
         require(mode == ['-cuda'], 'explicit Direct Headless CUDA mode required')
         uuid = gpu['CODED_HEADLESS_GPU_UUID']
         namespace = gpu['CODED_HEADLESS_EXPECTED_NAMESPACE']
@@ -1231,16 +1232,22 @@ def headless_bindings(env, args=()):
     return bindings
 
 
+def selected_offer(value, args, env):
+    if '-qc' in args:
+        return offer(value.get('linux_latest'), 'latest')
+    return select(value, beta_requested(args, env))
+
+
 def main(args):
     if args[0] == 'probe':
-        resolved = select(status(), beta_requested(args[1:], os.environ))
+        resolved = selected_offer(status(), args[1:], os.environ)
         if resolved is None:
             return 42  # Only an observed Legacy channel may fall through.
         print('|'.join(resolved))
         return 0
     require(len(args) >= 3 and args[0] == 'exec' and args[2] == '--', 'Linux bootstrap handoff arguments')
     expected = args[1].split('|')
-    resolved = select(status(), beta_requested(args[3:], os.environ))
+    resolved = selected_offer(status(), args[3:], os.environ)
     require(resolved is not None and list(resolved) == expected, 'EP243 offer changed before handoff')
     require(os.uname().machine == 'x86_64', 'EP243 Linux x86_64 required')
     headless = headless_bindings(os.environ,args[3:])
@@ -1276,6 +1283,12 @@ fi
 
 # Delegate to the last proven public runner. Its own channel-aware updater still
 # returns to main/run.sh, so every real lifecycle restart resolves policy again.
+for coded_arg in "$@"; do
+  if [[ "$coded_arg" == -qc ]]; then
+    echo 'ERROR: qualified Latest for Qubic Church is unavailable on this platform' >&2
+    exit 69
+  fi
+done
 coded_v70_base="${TMPDIR:-/tmp}/coded-public-runner-${CODED_PUBLIC_RUNNER_BASE_COMMIT}.sh"
 coded_v70_tmp="${coded_v70_base}.tmp.$$"
 if [ ! -s "$coded_v70_base" ]; then

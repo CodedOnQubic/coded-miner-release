@@ -5,6 +5,7 @@ param(
   [ValidateSet('auto','avx2','avx512','cuda','avx2+cuda','avx512+cuda')][string]$Backend='auto',
   [string]$Pool='pool.codedonqubic.com:7777',
   [switch]$Beta,
+  [switch]$Qc,
   [string]$QualificationPlan,
   [string]$QualificationPlanSha256,
   [Parameter(ValueFromRemainingArguments=$true)][string[]]$ExtraArgs
@@ -102,11 +103,13 @@ if ($qa) { [Net.WebRequest]::DefaultWebProxy=$null }
 if ($ExtraArgs.Count) { throw 'Unsupported arguments. Use -Backend auto, avx2, avx512, cuda, avx2+cuda or avx512+cuda; retired -gpu/-gpu_only are removed.' }
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Windows x64 required.' }
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-$commit='a143d46f50fa51239bf3ea52d4942afc4ab392d5'
-$expected='7cc43dd340d065e5c4a82310a86bc4543e677713eaeff151f78ebb90de225560'
+$commit='8ce65c226d86398bea86aa2312d47140ae228a55'
+$expected='5b012e87ab6c1a5fa1f8ca6aa4f704640a63daa866196097bb48fd2606926d9b'
 if ($qa) {
+  if ($Qc -and $qa.platform_bootstrap_sha256 -cne $expected) { throw 'Exact Qubic Church QA bootstrap bytes required.' }
   if (!$PSCommandPath -or (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $qa.public_entrypoint_sha256 `
-      -or $qa.platform_bootstrap_sha256 -cnotin @($expected,'b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17')) {
+      -or $qa.platform_bootstrap_sha256 -cnotin @($expected,'7cc43dd340d065e5c4a82310a86bc4543e677713eaeff151f78ebb90de225560',
+          'b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17')) {
     throw 'Exact QA entrypoint/bootstrap bytes required.'
   }
   $expected=$qa.platform_bootstrap_sha256
@@ -132,6 +135,7 @@ if (!(Test-Path -LiteralPath $helper)) {
 if ((Sha $helper) -ne $expected) { throw 'Cached Windows bootstrap integrity failed; preserve for inspection.' }
 if ($qa) { Assert-QualificationPath $helper;$null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool }
 $params=@{Wallet=$Wallet;Worker=$Worker;Threads=$Threads;Backend=$Backend;Pool=$Pool;Beta=$Beta}
+if ($Qc) { $params.Qc=$true }
 if ($qa) { $params.QualificationPlan=$QualificationPlan;$params.QualificationPlanSha256=$QualificationPlanSha256 }
 & $helper @params
 exit $LASTEXITCODE
