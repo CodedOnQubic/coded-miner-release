@@ -203,14 +203,17 @@ do {
   if ($qa) { Assert-QualificationPath $cacheParent;$null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool }
   $channel=$requestedChannel
   $metadata=Read-Json $channelUrl
+  $scopedLatest=!$qa -and $null -ne $metadata.windows_latest
+  $latest=if($scopedLatest){$metadata.windows_latest}else{$metadata.public_latest}
   if ($Beta -and $metadata.beta_disabled.disabled -eq $true) {
     if ($metadata.beta_disabled.commit -notmatch '^[0-9a-f]{40}$' `
-        -or $metadata.beta_disabled.commit -ne $metadata.public_latest.commit) {
+        -or $metadata.beta_disabled.commit -ne $latest.commit) {
       throw 'Disabled Beta has no identical promoted Latest.'
     }
     $channel='latest'
   }
-  $entry=if($channel -eq 'beta'){$metadata.beta}else{$metadata.public_latest}
+  $entry=if($channel -eq 'beta'){$metadata.beta}else{$latest}
+  $useScopedOffer=!$qa -and (($channel -eq 'latest' -and $scopedLatest) -or $entry.core_profile -eq 243)
   if ($qa) {
     $assetReady=$entry.assets.windows.materialized -is [bool] -and $entry.assets.windows.materialized -eq $true -and $entry.assets.windows.ok -ne $true
     $contractReady=$entry.qualification_contract -ceq 'coded.windows.staged-onboarding.v1' `
@@ -219,7 +222,7 @@ do {
     if ($entry.status -cne 'materialized' -or $entry.stage -cne 'bootstrap_qualification') { throw 'QA fixture must describe materialized, unpublished archives.' }
   } else {
     $assetReady=$entry.assets.windows.ok -eq $true
-    $contractReady=$entry.public_onboarding_contract -eq 'coded.public.onboarding.v1'
+    $contractReady=$entry.public_onboarding_contract -eq 'coded.public.onboarding.v1' -or ($scopedLatest -and $channel -eq 'latest')
   }
   if (!$entry -or $entry.commit -notmatch '^[0-9a-f]{40}$' -or $entry.version -notmatch '^[A-Za-z0-9_.+-]+$' `
       -or !$entry.version.Contains($entry.commit) -or !$assetReady -or !$contractReady) { throw 'Windows channel is awaiting release qualification.' }
@@ -230,9 +233,22 @@ do {
       if ($value -and $value -notin @('completed','complete','ok','ready','published','active')) { throw 'Release is not ready.' }
     }
   }
-  $alias=if($channel -eq 'beta'){'coded-miner-windows-amd64-beta-latest.tar.gz'}else{'coded-miner-windows-amd64-latest.tar.gz'}
+  $alias=if($channel -eq 'beta' -or $useScopedOffer){'coded-miner-windows-amd64-beta-latest.tar.gz'}else{'coded-miner-windows-amd64-latest.tar.gz'}
+  $archiveSha=''
+  $archiveSize=0
+  if ($useScopedOffer) {
+    $asset=$entry.assets.windows
+    if ($entry.channel -cne $channel -or $entry.core_profile -ne 243 -or $asset.ok -isnot [bool] `
+        -or $asset.status -cne 'published' -or $asset.name -cne $alias -or $asset.commit -cne $entry.commit `
+        -or $asset.version -cne $entry.version -or $asset.sha256 -cnotmatch '^[0-9a-f]{64}$' `
+        -or $asset.sha256 -cnotmatch '[1-9a-f]' -or ($asset.size -isnot [int] -and $asset.size -isnot [long]) `
+        -or $asset.size -notmatch '^[1-9][0-9]{0,8}$') { throw 'Invalid Windows archive binding.' }
+    $archiveSha=$asset.sha256
+    $archiveSize=[long]$asset.size
+  }
   if ($qa -and (!$qa.packages.ContainsKey($entry.version) -or $qa.packages[$entry.version].source_commit -cne $entry.commit)) { throw 'QA channel requested an unreviewed package.' }
-  $cache=Join-Path $cacheParent $entry.version
+  $cacheName=if($archiveSha){$archiveSha}else{$entry.version}
+  $cache=Join-Path $cacheParent $cacheName
   $root=Join-Path $cache 'coded-miner'
   if (!(Test-Path -LiteralPath $cache)) {
     $stage=Join-Path $cacheParent ('.stage-'+[Guid]::NewGuid().ToString('N'))
@@ -243,6 +259,7 @@ do {
         -or $assets[0].browser_download_url -ne ($downloadBase+'/'+$entry.version+'/'+$alias)) {
       throw 'Exact versioned Windows archive/digest missing.'
     }
+    if ($archiveSha -and $assets[0].digest -cne ('sha256:'+$archiveSha)) { throw 'Windows channel and release archive SHA256 differ.' }
     $archive=Join-Path $stage 'package.tar.gz'
     if ($qa) {
       Assert-QualificationPath $archive
@@ -251,6 +268,7 @@ do {
     } else {
       Invoke-WebRequest -UseBasicParsing -Uri $assets[0].browser_download_url -OutFile $archive -TimeoutSec 300
     }
+    if ($archiveSize -and (Get-Item -LiteralPath $archive).Length -ne $archiveSize) { throw 'Windows archive size differs from the channel offer.' }
     if ((Sha $archive) -ne $assets[0].digest.Substring(7)) { throw 'Windows archive SHA256 mismatch.' }
     $names=@(& tar.exe -tzf $archive)
     if ($LASTEXITCODE -ne 0 -or !$names.Count -or $names.Count -gt 50000) { throw 'Invalid package archive.' }
@@ -273,7 +291,7 @@ do {
   }
   Check-Package $root $entry.commit $entry.version
   if ($StageOnly) {
-    $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version} | ConvertTo-Json -Compress
+    $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;channel=$channel} | ConvertTo-Json -Compress
     if ($qa) { $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;qa_plan_sha256=$QualificationPlanSha256;qualification_scope='staged_no_submit';real_public_onboarding=$false}|ConvertTo-Json -Compress }
     Write-Output ('WINDOWS_STAGE_READY='+$ready)
     exit 0
@@ -281,6 +299,7 @@ do {
   $env:CODED_WINDOWS_BOOTSTRAP_PATH=$PSCommandPath
   $env:CODED_WINDOWS_BOOTSTRAP_SHA256=Sha $PSCommandPath
   $env:CODED_WINDOWS_REQUESTED_CHANNEL=$requestedChannel
+  $env:CODED_WINDOWS_EFFECTIVE_CHANNEL=$channel
   $arguments=@('-I','-B',(Join-Path $root 'windows_runtime.py'),'--root',$root,'--wallet',$Wallet,
     '--worker',$Worker,'--backend',$Backend,'--threads',[string]$Threads,'--pool',$Pool)
   if ($qa) {
