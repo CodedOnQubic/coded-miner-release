@@ -5,6 +5,7 @@ param(
   [ValidateSet('auto','avx2','avx512','cuda','avx2+cuda','avx512+cuda')][string]$Backend='auto',
   [string]$Pool='pool.codedonqubic.com:7777',
   [switch]$Beta,
+  [switch]$Qc,
   [string]$QualificationPlan,
   [string]$QualificationPlanSha256,
   [switch]$StageOnly
@@ -107,7 +108,7 @@ $Backend=$Backend.ToLowerInvariant()
 if ($Backend -eq 'cuda' -and $Threads -ne 0) { throw 'GPU-only has no CPU thread option.' }
 if ($Backend -like '*+cuda' -and $Threads -gt 512) { throw 'Hybrid CPU threads maximum is 512.' }
 if (!$PSCommandPath) { throw 'Use the official run.ps1 entrypoint.' }
-$channel=if($Beta){'beta'}else{'latest'}
+$channel=if($Beta -and !$Qc){'beta'}else{'latest'}
 $channelUrl='https://api.codedonqubic.com/admin/release/channel-status'
 $releaseApi='https://api.github.com/repos/CodedOnQubic/coded-miner-release/releases/tags'
 $downloadBase='https://github.com/CodedOnQubic/coded-miner-release/releases/download'
@@ -222,9 +223,10 @@ do {
   if ($qa) { Assert-QualificationPath $cacheParent;$null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool }
   $channel=$requestedChannel
   $metadata=Read-Json $channelUrl
-  $scopedLatest=!$qa -and $null -ne $metadata.windows_latest
+  $scopedLatest=$null -ne $metadata.windows_latest -and (!$qa -or $Qc)
   $latest=if($scopedLatest){$metadata.windows_latest}else{$metadata.public_latest}
-  if ($Beta -and $metadata.beta_disabled.disabled -eq $true) {
+  if ($Qc -and !$scopedLatest) { throw 'Qualified Windows Latest for Qubic Church is unavailable.' }
+  if ($requestedChannel -ceq 'beta' -and $metadata.beta_disabled.disabled -eq $true) {
     if ($metadata.beta_disabled.commit -notmatch '^[0-9a-f]{40}$' `
         -or $metadata.beta_disabled.commit -ne $latest.commit) {
       throw 'Disabled Beta has no identical promoted Latest.'
@@ -252,7 +254,7 @@ do {
       if ($value -and $value -notin @('completed','complete','ok','ready','published','active')) { throw 'Release is not ready.' }
     }
   }
-  $alias=if($channel -eq 'beta' -or $useScopedOffer){'coded-miner-windows-amd64-beta-latest.tar.gz'}else{'coded-miner-windows-amd64-latest.tar.gz'}
+  $alias=if($channel -eq 'beta' -or $useScopedOffer -or ($qa -and $Qc)){'coded-miner-windows-amd64-beta-latest.tar.gz'}else{'coded-miner-windows-amd64-latest.tar.gz'}
   $archiveSha=''
   $archiveSize=0
   if ($qa -and (!$qa.packages.ContainsKey($entry.version) -or $qa.packages[$entry.version].source_commit -cne $entry.commit)) { throw 'QA channel requested an unreviewed package.' }
@@ -268,7 +270,9 @@ do {
     $archiveSize=[long]$asset.size
   } elseif ($qa -and $entry.core_profile -eq 243) {
     $asset=$entry.assets.windows
-    if ($channel -cne 'beta' -or $entry.release_profile -cne 'anthill-v1306-unified-beta' `
+    $expectedChannel=if($Qc){'latest'}else{'beta'}
+    if ($channel -cne $expectedChannel -or $entry.channel -cne $expectedChannel `
+        -or $entry.release_profile -cne 'anthill-v1306-unified-beta' `
         -or $asset.sha256 -cne $qa.packages[$entry.version].archive_sha256 `
         -or ($asset.size -isnot [int] -and $asset.size -isnot [long]) -or $asset.size -lt 1 -or $asset.size -gt 134217728) {
       throw 'Native2 QA channel requires the exact separately reviewed materialized archive.'
@@ -349,6 +353,7 @@ do {
   $env:CODED_WINDOWS_EFFECTIVE_CHANNEL=$channel
   $arguments=@('-I','-B',(Join-Path $root 'windows_runtime.py'),'--root',$root,'--wallet',$Wallet,
     '--worker',$Worker,'--backend',$Backend,'--threads',[string]$Threads,'--pool',$Pool)
+  if ($Qc) { $arguments+=@('-qc') }
   if ($qa) {
     $null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
     $arguments+=@('--qualification-only','--qualification-updates','--qualification-plan',$QualificationPlan,'--qualification-plan-sha256',$QualificationPlanSha256)

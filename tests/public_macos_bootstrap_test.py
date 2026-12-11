@@ -35,6 +35,7 @@ class MacBootstrapTests(unittest.TestCase):
                 'coded-package-check.py': f'import sys\nassert sys.argv[2:] == {repr([COMMIT, VERSION])}\n',
                 'coded-miner-macos': '''#!/bin/bash
 printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG_ID" > "$LAUNCH_RESULT"
+for arg in "$@"; do if [[ "$arg" == -qc ]]; then printf '%s\n' "$arg" >> "$LAUNCH_RESULT"; fi; done
 ''',
             }
             for name, value in fixture.items():
@@ -123,6 +124,20 @@ printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG
         self.feed['macos_latest'] = None
         result = self.run_bootstrap('--latest')
         self.assertEqual(result.returncode, 69, result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.downloads, ['/status'])
+
+    def test_qc_selects_latest_and_passes_the_single_public_switch(self):
+        result = self.run_bootstrap('-qc', '--beta')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output.read_text().splitlines(),
+                         ['latest', 'https://api.codedonqubic.com', 'MacFixture', '-qc'])
+
+    def test_qc_cannot_fall_back_to_the_public_legacy_or_beta_offers(self):
+        self.feed['macos_latest'] = None
+        result = self.run_bootstrap('-qc')
+        self.assertEqual(result.returncode, 69, result.stderr)
+        self.assertIn('Latest for Qubic Church is unavailable', result.stderr)
         self.assertFalse(self.output.exists())
         self.assertEqual(self.downloads, ['/status'])
 

@@ -8,6 +8,7 @@ unset PYTHONHOME PYTHONUSERBASE PYTHONPATH
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || { echo 'ERROR: Apple Silicon macOS required' >&2; exit 65; }
 channel=latest
 case "${CODED_BETA_REQUESTED:-${CODED_BETA:-${BETA:-}}}" in 1|yes|true|beta) channel=beta ;; esac
+qc=0
 backend=mac
 selected=""
 threads=0
@@ -22,6 +23,7 @@ while (($#)); do
   case "$1" in
     -beta|--beta) channel=beta ;;
     -latest|--latest) channel=latest ;;
+    -qc) qc=1 ;;
     -gpu|--gpu|-gpu_only|--gpu-only)
       echo 'ERROR: retired GPU arguments; Mac selects CPU/GPU automatically' >&2; exit 64 ;;
     -auto|--auto) choose_backend mac ;;
@@ -38,6 +40,7 @@ while (($#)); do
   esac
   shift
 done
+if [[ "$qc" == 1 ]]; then channel=latest; fi
 # Public starts expose automatic Mac selection and explicit CPU-only NEON.
 # An already running supervisor may retain its
 # native lane across an update; the new package validates the stop/hash receipt
@@ -66,6 +69,9 @@ case "$(plutil -type macos_latest "$stage/channel.json" 2>/dev/null || true)" in
   ''|'(any)') ;;
   *) echo 'ERROR: invalid macOS Latest offer' >&2; exit 69 ;;
 esac
+[[ "$qc" != 1 || "$latest_prefix" == macos_latest ]] || {
+  echo 'ERROR: qualified macOS Latest for Qubic Church is unavailable' >&2; exit 69;
+}
 if [[ "$channel" == beta ]]; then
   disabled="$(plutil -extract beta_disabled.disabled raw -o - "$stage/channel.json" 2>/dev/null || true)"
   disabled_commit="$(plutil -extract beta_disabled.commit raw -o - "$stage/channel.json" 2>/dev/null || true)"
@@ -180,4 +186,6 @@ export CODED_POOL_API_BASE="https://api.codedonqubic.com"
 export CODED_POOL_API_URL="$CODED_POOL_API_BASE"
 export CODED_RIG_ID="$worker"
 export CODED_MACOS_BOOTSTRAP_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
-exec /bin/bash "$cache/coded-miner/coded-miner-macos" --pool "$pool" --wallet "$wallet" --worker "$worker" --backend "$backend" --threads "$threads"
+runtime_args=(--pool "$pool" --wallet "$wallet" --worker "$worker" --backend "$backend" --threads "$threads")
+if [[ "$qc" == 1 ]]; then runtime_args+=(-qc); fi
+exec /bin/bash "$cache/coded-miner/coded-miner-macos" "${runtime_args[@]}"
