@@ -42,7 +42,7 @@ class PublicLinuxTests(unittest.TestCase):
         members = DISPATCH['embedded_receiver']()
         self.assertEqual(len(members), 11)
         self.assertEqual(hashlib.sha256(members[DISPATCH['BOOTSTRAP']]).hexdigest(),
-                         '03d5080b6941f0aef88fce20913e09073422b2feb13b0d9ec6dc6acadc752866')
+                         '407f531d99adab52dbdad36fff0fe978692fed7a0d083afa1173c8c8d3b3676f')
         self.assertEqual(DISPATCH['LEGACY_RECEIVER_SHA256'],
                          'ea9bf30bb8d593b2350202a2fa61c273be997781d93a2a752d422e7f0235bb20')
         with mock.patch.dict(DISPATCH, original_bytes=lambda *_: b'unreviewed predecessor',
@@ -61,6 +61,15 @@ class PublicLinuxTests(unittest.TestCase):
         self.assertEqual(select(self.feed, True), ('latest', VERSION, COMMIT, DIGEST, '100000'))
         self.feed['beta'] = None
         self.assertEqual(select(self.feed, True), ('latest', VERSION, COMMIT, DIGEST, '100000'))
+
+    def test_qc_uses_only_the_scoped_latest_and_never_uses_beta_or_legacy(self):
+        selected = DISPATCH['selected_offer']
+        self.assertEqual(selected(self.feed, ('-qc', '--beta', '-cuda'), {'BETA': 'yes'}),
+                         ('latest', VERSION, COMMIT, DIGEST, '100000'))
+        self.feed['linux_latest'] = None
+        with self.assertRaisesRegex(ValueError, 'wrong EP243 Linux channel or release profile'):
+            selected(self.feed, ('-qc', '-cuda'), {})
+        self.assertEqual(selected(self.feed, ('--beta', '-cuda'), {})[0], 'beta')
 
     def test_legacy_releases_keep_the_same_selection(self):
         self.feed.pop('linux_latest')

@@ -22,19 +22,16 @@ ALIAS = 'coded-miner-macos-arm64-beta-latest.tar.gz'
 @unittest.skipUnless(platform.system() == 'Darwin' and platform.machine() == 'arm64',
                      'public Mac bootstrap requires Apple Silicon')
 class MacBootstrapTests(unittest.TestCase):
-    def setUp(self):
-        state = tempfile.TemporaryDirectory()
-        self.addCleanup(state.cleanup)
-        self.home = Path(state.name)
-        self.output = self.home / 'launch.txt'
-        self.downloads = []
+    def make_archive(self, capability):
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode='w:gz') as package:
             fixture = {
                 'python/bin/python3': f'#!/bin/bash\nexec "{sys.executable}" "$@"\n',
                 'coded-package-check.py': f'import sys\nassert sys.argv[2:] == {repr([COMMIT, VERSION])}\n',
+                'release_manifest.json': json.dumps({'qc_community_opt_in': capability}),
                 'coded-miner-macos': '''#!/bin/bash
 printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG_ID" > "$LAUNCH_RESULT"
+for arg in "$@"; do if [[ "$arg" == -qc ]]; then printf '%s\n' "$arg" >> "$LAUNCH_RESULT"; fi; done
 ''',
             }
             for name, value in fixture.items():
@@ -45,6 +42,14 @@ printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG
                 package.addfile(entry, io.BytesIO(raw))
         self.archive = archive.getvalue()
         self.digest = hashlib.sha256(self.archive).hexdigest()
+
+    def setUp(self):
+        state = tempfile.TemporaryDirectory()
+        self.addCleanup(state.cleanup)
+        self.home = Path(state.name)
+        self.output = self.home / 'launch.txt'
+        self.downloads = []
+        self.make_archive('coded.qc.community.v1')
         self.asset = {'ok': True, 'status': 'published', 'name': ALIAS, 'commit': COMMIT,
                       'version': VERSION, 'sha256': self.digest, 'size': len(self.archive)}
         self.feed = {
@@ -68,6 +73,8 @@ printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG
                     }]}).encode()
                 elif self.path == '/download/' + VERSION + '/' + ALIAS:
                     data = case.archive
+                    if getattr(case, 'drop_latest_on_download', False):
+                        case.feed['macos_latest'] = None
                 else:
                     self.send_error(404)
                     return
@@ -125,6 +132,37 @@ printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG
         self.assertEqual(result.returncode, 69, result.stderr)
         self.assertFalse(self.output.exists())
         self.assertEqual(self.downloads, ['/status'])
+
+    def test_qc_selects_latest_and_passes_the_single_public_switch(self):
+        result = self.run_bootstrap('-qc', '--beta')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.output.read_text().splitlines(),
+                         ['latest', 'https://api.codedonqubic.com', 'MacFixture', '-qc'])
+
+    def test_qc_cannot_fall_back_to_the_public_legacy_or_beta_offers(self):
+        self.feed['macos_latest'] = None
+        result = self.run_bootstrap('-qc')
+        self.assertEqual(result.returncode, 69, result.stderr)
+        self.assertIn('Latest for Qubic Church is unavailable', result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.downloads, ['/status'])
+
+    def test_qc_refuses_a_removed_offer_before_launch(self):
+        self.drop_latest_on_download = True
+        result = self.run_bootstrap('-qc')
+        self.assertEqual(result.returncode, 69, result.stderr)
+        self.assertIn('Latest offer changed', result.stderr)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.downloads.count('/status'), 2)
+
+
+    def test_qc_does_not_stage_a_package_without_the_community_capability(self):
+        self.make_archive(None)
+        self.feed['macos_latest']['assets']['macos'].update(sha256=self.digest, size=len(self.archive))
+        result = self.run_bootstrap('-qc', stage_only=True)
+        self.assertEqual(result.returncode, 69, result.stderr)
+        self.assertNotIn('MACOS_STAGE_READY', result.stdout)
+        self.assertFalse(self.output.exists())
 
 
 if __name__ == '__main__':
