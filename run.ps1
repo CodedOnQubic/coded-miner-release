@@ -102,8 +102,8 @@ if ($qa) { [Net.WebRequest]::DefaultWebProxy=$null }
 if ($ExtraArgs.Count) { throw 'Unsupported arguments. Use -Backend auto, avx2, avx512, cuda, avx2+cuda or avx512+cuda; retired -gpu/-gpu_only are removed.' }
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Windows x64 required.' }
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-$commit='843b0630fcc51a6b349257324f389fbc96ceb82c'
-$expected='d20a5825a54ff5e7672410349549b15c6be2d555d586010e5da4dd6fac022339'
+$commit='883451a43f7ffeb47c09799a6b59621b865d173f'
+$expected='db7484f6aaca051fe7b07fd980847380ca3ee98cf3bdd4f74471eaeb8865c538'
 if ($qa) {
   # QA must never fall through to the old bootstrap without these guards.
   $expected='b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17'
