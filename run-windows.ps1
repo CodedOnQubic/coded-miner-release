@@ -126,13 +126,13 @@ function Read-Json([string]$Uri) {
   }
 }
 function Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
-function Read-QualificationArchiveHashes([string]$Archive) {
+function Read-ArchiveHashes([string]$Archive) {
   # Read exact raw bytes through the system tar, without a host Python/toolchain.
-  Assert-QualificationPath $Archive
+  if ($qa) { Assert-QualificationPath $Archive }
   $capture=Join-Path (Split-Path -Parent $Archive) ('.hashes-'+[Guid]::NewGuid().ToString('N'))
   $info=New-Object Diagnostics.ProcessStartInfo
   $info.FileName=(Get-Command tar.exe -ErrorAction Stop).Source
-  $info.Arguments='-xOf '+$Archive+' coded-miner/package-sha256.json'
+  $info.Arguments='-xOf "'+$Archive+'" coded-miner/package-sha256.json'
   $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true
   $process=New-Object Diagnostics.Process;$process.StartInfo=$info;$started=$false;$file=$null;$copy=$null
   try {
@@ -142,7 +142,7 @@ function Read-QualificationArchiveHashes([string]$Archive) {
     if (!$process.WaitForExit(1000*(Qualification-Timeout 30))) { throw 'QA archive reader timeout.' }
     if (!$copy.Wait(2000) -or !$errors.Wait(2000) -or $process.ExitCode -ne 0) { throw 'QA archive hashes could not be read.' }
     $file.Flush($true);$file.Dispose();$file=$null
-    if ((Get-Item -LiteralPath $capture).Length -gt 8388608) { throw 'QA archive hashes exceed bounds.' }
+    if ((Get-Item -LiteralPath $capture -Force).Length -gt 8388608) { throw 'Archive hashes exceed bounds.' }
     return @{path=$capture;sha256=(Sha $capture)}
   } catch {
     if ($started -and !$process.HasExited) { $process.Kill();[void]$process.WaitForExit(2000) }
@@ -152,25 +152,42 @@ function Read-QualificationArchiveHashes([string]$Archive) {
     if ($file) { $file.Dispose() };$process.Dispose()
   }
 }
-function Check-Package([string]$Root,[string]$Pin,[string]$Version) {
+function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$ArchiveSha,[long]$ArchiveSize) {
   $archiveHashes=$null
+  $archive=Join-Path (Split-Path -Parent $Root) 'package.tar.gz'
   if ($qa) {
     Assert-QualificationPath $Root
     $null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
     $expectedPackage=$qa.packages[$Version]
-    $archive=Join-Path (Split-Path -Parent $Root) 'package.tar.gz'
     if (!$expectedPackage -or $expectedPackage.source_commit -cne $Pin -or (Sha $archive) -cne $expectedPackage.archive_sha256) { throw 'QA cache requires the exact reviewed retained archive.' }
-    $archiveHashes=Read-QualificationArchiveHashes $archive
+  }
+  if ($ArchiveSha) {
+    $item=Get-Item -LiteralPath $archive
+    if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) `
+        -or $item.Length -ne $ArchiveSize -or (Sha $archive) -cne $ArchiveSha) {
+      throw 'Native2 cache requires the exact channel archive.'
+    }
+  }
+  if ($qa -or $ArchiveSha) {
+    $archiveHashes=Read-ArchiveHashes $archive
     try {
-      if ((Sha (Join-Path $Root 'package-sha256.json')) -cne $archiveHashes.sha256) { throw 'QA extracted hash map differs from the reviewed archive.' }
-    } finally { Remove-Item -LiteralPath $archiveHashes.path }
+      if ((Sha (Join-Path $Root 'package-sha256.json')) -cne $archiveHashes.sha256) { throw 'Extracted hash map differs from the verified archive.' }
+    } finally { Remove-Item -LiteralPath $archiveHashes.path -Force }
   }
   $manifest=Get-Content -LiteralPath (Join-Path $Root 'release_manifest.json') -Raw | ConvertFrom-Json
-  if ($manifest.schema -ne 'coded.windows.ant-v1306.v1' -or $manifest.release_profile -ne 'windows-ant-v1306' `
+  $legacy=$manifest.schema -ceq 'coded.windows.ant-v1306.v1' `
+      -and $manifest.publication_authorized -eq $true -and $manifest.population -eq 32 -and $manifest.ann_bytes -eq 1088
+  $native=$manifest.schema -ceq 'coded.windows.ant-v1306.core243.v1' `
+      -and $manifest.core_profile -eq 243 -and $manifest.population -eq 1024 -and $manifest.ann_bytes -eq 34816 `
+      -and $manifest.release_intent -ceq 'native2_finalized' -and $manifest.channel_activation -ceq 'qualified_beta_only' `
+      -and $manifest.native_validation_state -ceq 'PASS_OFFLINE_CALCULATION_PARITY' `
+      -and $manifest.preparation_only -is [bool] -and !$manifest.preparation_only `
+      -and $manifest.publication_authorized -is [bool] -and !$manifest.publication_authorized `
+      -and $manifest.windows_native_certificate_sha256 -cmatch '^[0-9a-f]{64}$'
+  if ((!$ArchiveSha -and !$legacy) -or ($ArchiveSha -and !$native) -or $manifest.release_profile -ne 'windows-ant-v1306' `
       -or $manifest.source_commit -ne $Pin -or $manifest.commit -ne $Pin -or $manifest.version -ne $Version `
       -or $manifest.branch -ne 'coded-miner-1.0-anthill' -or $manifest.publishable_source -ne $true `
-      -or $manifest.publication_authorized -ne $true -or $manifest.runtime_compilation -ne $false `
-      -or $manifest.host_python_required -ne $false -or $manifest.population -ne 32 -or $manifest.ann_bytes -ne 1088 `
+      -or $manifest.runtime_compilation -ne $false -or $manifest.host_python_required -ne $false `
       -or $manifest.windows_work_state_bank_enabled -ne $true -or $manifest.work_state_bank_reader_version -ne 3 `
       -or $manifest.cuda_abi -ne 3 -or $manifest.cuda_thread_selection -ne 'explicit-per-call-argument') {
     throw 'Qualified native Windows package contract missing.'
@@ -194,6 +211,8 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version) {
       'windows_plan.py','coded-backend-detect.exe','coded-cuda-v1306.dll','coded-public-console.py','task_bpp9000.bin')) {
     if (!$seen.Contains($required)) { throw ('Package runtime file missing: '+$required) }
   }
+  if ($ArchiveSha -and ((Sha (Join-Path $Root 'windows-final-native-certificate.json')) -cne $manifest.windows_native_certificate_sha256 `
+      -or (Sha $archive) -cne $ArchiveSha)) { throw 'Native2 certificate or retained archive changed.' }
 }
 $requestedChannel=$channel
 $cacheParent=Join-Path $env:LOCALAPPDATA 'CODED\packages\windows'
@@ -236,17 +255,27 @@ do {
   $alias=if($channel -eq 'beta' -or $useScopedOffer){'coded-miner-windows-amd64-beta-latest.tar.gz'}else{'coded-miner-windows-amd64-latest.tar.gz'}
   $archiveSha=''
   $archiveSize=0
+  if ($qa -and (!$qa.packages.ContainsKey($entry.version) -or $qa.packages[$entry.version].source_commit -cne $entry.commit)) { throw 'QA channel requested an unreviewed package.' }
   if ($useScopedOffer) {
     $asset=$entry.assets.windows
-    if ($entry.channel -cne $channel -or $entry.core_profile -ne 243 -or $asset.ok -isnot [bool] `
+    if ($entry.channel -cne $channel -or $entry.core_profile -ne 243 `
+        -or $entry.release_profile -cne 'anthill-v1306-unified-beta' -or $asset.ok -isnot [bool] -or !$asset.ok `
         -or $asset.status -cne 'published' -or $asset.name -cne $alias -or $asset.commit -cne $entry.commit `
         -or $asset.version -cne $entry.version -or $asset.sha256 -cnotmatch '^[0-9a-f]{64}$' `
         -or $asset.sha256 -cnotmatch '[1-9a-f]' -or ($asset.size -isnot [int] -and $asset.size -isnot [long]) `
-        -or $asset.size -notmatch '^[1-9][0-9]{0,8}$') { throw 'Invalid Windows archive binding.' }
+        -or $asset.size -lt 1 -or $asset.size -gt 134217728) { throw 'Invalid Windows archive binding.' }
+    $archiveSha=$asset.sha256
+    $archiveSize=[long]$asset.size
+  } elseif ($qa -and $entry.core_profile -eq 243) {
+    $asset=$entry.assets.windows
+    if ($channel -cne 'beta' -or $entry.release_profile -cne 'anthill-v1306-unified-beta' `
+        -or $asset.sha256 -cne $qa.packages[$entry.version].archive_sha256 `
+        -or ($asset.size -isnot [int] -and $asset.size -isnot [long]) -or $asset.size -lt 1 -or $asset.size -gt 134217728) {
+      throw 'Native2 QA channel requires the exact separately reviewed materialized archive.'
+    }
     $archiveSha=$asset.sha256
     $archiveSize=[long]$asset.size
   }
-  if ($qa -and (!$qa.packages.ContainsKey($entry.version) -or $qa.packages[$entry.version].source_commit -cne $entry.commit)) { throw 'QA channel requested an unreviewed package.' }
   $cacheName=if($archiveSha){$archiveSha}else{$entry.version}
   $cache=Join-Path $cacheParent $cacheName
   $root=Join-Path $cache 'coded-miner'
@@ -259,7 +288,9 @@ do {
         -or $assets[0].browser_download_url -ne ($downloadBase+'/'+$entry.version+'/'+$alias)) {
       throw 'Exact versioned Windows archive/digest missing.'
     }
-    if ($archiveSha -and $assets[0].digest -cne ('sha256:'+$archiveSha)) { throw 'Windows channel and release archive SHA256 differ.' }
+    if ($archiveSha -and ($assets[0].digest -cne ('sha256:'+$archiveSha) -or $assets[0].size -ne $archiveSize)) {
+      throw 'GitHub archive differs from the qualified Windows channel.'
+    }
     $archive=Join-Path $stage 'package.tar.gz'
     if ($qa) {
       Assert-QualificationPath $archive
@@ -282,14 +313,30 @@ do {
     if ($LASTEXITCODE -ne 0 -or @($listing | Where-Object {$_ -notmatch '^[-d]'}).Count) { throw 'Archive links/special files rejected.' }
     & tar.exe -xzf $archive -C $stage
     if ($LASTEXITCODE -ne 0) { throw 'Archive extraction failed.' }
-    Check-Package (Join-Path $stage 'coded-miner') $entry.commit $entry.version
-    if (!$qa) { Remove-Item -LiteralPath $archive }
+    Check-Package (Join-Path $stage 'coded-miner') $entry.commit $entry.version $archiveSha $archiveSize
+    if (!$qa -and !$archiveSha) { Remove-Item -LiteralPath $archive }
     try { [IO.Directory]::Move($stage,$cache) } catch {
       if (!(Test-Path -LiteralPath $cache)) { throw }
       # A concurrent verified installation wins; its bytes are checked below.
     }
   }
-  Check-Package $root $entry.commit $entry.version
+  Check-Package $root $entry.commit $entry.version $archiveSha $archiveSize
+  if ($archiveSha -and !$qa) {
+    $closing=Read-Json $channelUrl
+    if ($requestedChannel -ceq 'beta' -and $closing.beta_disabled.disabled -eq $true) {
+      if ($channel -cne 'latest' -or $closing.beta_disabled.commit -cne $entry.commit) { throw 'Windows channel changed during verification.' }
+    } elseif ($requestedChannel -cne $channel) { throw 'Windows channel changed during verification.' }
+    $closedOffer=if($channel -ceq 'beta'){$closing.beta}else{$closing.windows_latest}
+    $closedAsset=$closedOffer.assets.windows
+    if ($closedOffer.channel -cne $channel -or $closedOffer.core_profile -ne 243 `
+        -or $closedOffer.release_profile -cne 'anthill-v1306-unified-beta' -or $closedOffer.commit -cne $entry.commit `
+        -or $closedOffer.version -cne $entry.version -or $closedAsset.ok -isnot [bool] -or !$closedAsset.ok `
+        -or $closedAsset.status -cne 'published' -or $closedAsset.commit -cne $entry.commit `
+        -or $closedAsset.version -cne $entry.version -or $closedAsset.name -cne $alias `
+        -or $closedAsset.sha256 -cne $archiveSha -or $closedAsset.size -ne $archiveSize) {
+      throw 'Windows channel changed during verification.'
+    }
+  }
   if ($StageOnly) {
     $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;channel=$channel} | ConvertTo-Json -Compress
     if ($qa) { $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;qa_plan_sha256=$QualificationPlanSha256;qualification_scope='staged_no_submit';real_public_onboarding=$false}|ConvertTo-Json -Compress }
