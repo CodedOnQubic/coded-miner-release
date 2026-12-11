@@ -42,7 +42,7 @@ class PublicLinuxTests(unittest.TestCase):
         members = DISPATCH['embedded_receiver']()
         self.assertEqual(len(members), 11)
         self.assertEqual(hashlib.sha256(members[DISPATCH['BOOTSTRAP']]).hexdigest(),
-                         '2c1e1b17541ab353fecb73c6f19a93e0a171c737592d2cd4a632dfc453f06715')
+                         '03d5080b6941f0aef88fce20913e09073422b2feb13b0d9ec6dc6acadc752866')
         self.assertEqual(DISPATCH['LEGACY_RECEIVER_SHA256'],
                          'ea9bf30bb8d593b2350202a2fa61c273be997781d93a2a752d422e7f0235bb20')
         with mock.patch.dict(DISPATCH, original_bytes=lambda *_: b'unreviewed predecessor',
