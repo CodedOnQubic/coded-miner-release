@@ -193,6 +193,9 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$Arch
       -or $manifest.cuda_abi -ne 3 -or $manifest.cuda_thread_selection -ne 'explicit-per-call-argument') {
     throw 'Qualified native Windows package contract missing.'
   }
+  if ($Qc -and (!$native -or $manifest.qc_community_opt_in -cne 'coded.qc.community.v1')) {
+    throw 'Windows Latest package does not support Qubic Church community mode.'
+  }
   $hashes=Get-Content -LiteralPath (Join-Path $Root 'package-sha256.json') -Raw | ConvertFrom-Json
   $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
   $files=@(Get-ChildItem -LiteralPath $Root -Recurse -Force)
@@ -343,7 +346,7 @@ do {
   }
   if ($StageOnly) {
     $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;channel=$channel} | ConvertTo-Json -Compress
-    if ($qa) { $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;qa_plan_sha256=$QualificationPlanSha256;qualification_scope='staged_no_submit';real_public_onboarding=$false}|ConvertTo-Json -Compress }
+    if ($qa) { $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;channel=$channel;qa_plan_sha256=$QualificationPlanSha256;qualification_scope='staged_no_submit';real_public_onboarding=$false}|ConvertTo-Json -Compress }
     Write-Output ('WINDOWS_STAGE_READY='+$ready)
     exit 0
   }
