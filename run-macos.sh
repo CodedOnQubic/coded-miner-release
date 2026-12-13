@@ -24,7 +24,7 @@ while (($#)); do
     -latest|--latest) channel=latest ;;
     -gpu|--gpu|-gpu_only|--gpu-only)
       echo 'ERROR: retired GPU arguments; Mac selects CPU/GPU automatically' >&2; exit 64 ;;
-    -auto) choose_backend mac ;;
+    -auto|--auto) choose_backend mac ;;
     --backend=*) value="${1#*=}"; [[ "$value" != auto ]] || value=mac; choose_backend "$value" ;;
     --backend) shift; (($#)) || exit 64; value="$1"; [[ "$value" != auto ]] || value=mac; choose_backend "$value" ;;
     --wallet|--worker|--pool|--threads)
@@ -60,12 +60,17 @@ cache_parent="${CODED_MAC_PACKAGE_CACHE:-$HOME/.coded-miner/packages/macos}"
 mkdir -p "$cache_parent"
 stage="$(mktemp -d "$cache_parent/.stage.XXXXXX")"
 curl -fsSL --connect-timeout 5 --max-time 20 "$channel_url" -o "$stage/channel.json"
-requested_channel="$channel"
+latest_prefix=public_latest
+case "$(plutil -type macos_latest "$stage/channel.json" 2>/dev/null || true)" in
+  dictionary) latest_prefix=macos_latest ;;
+  ''|'(any)') ;;
+  *) echo 'ERROR: invalid macOS Latest offer' >&2; exit 69 ;;
+esac
 if [[ "$channel" == beta ]]; then
   disabled="$(plutil -extract beta_disabled.disabled raw -o - "$stage/channel.json" 2>/dev/null || true)"
   disabled_commit="$(plutil -extract beta_disabled.commit raw -o - "$stage/channel.json" 2>/dev/null || true)"
   if [[ "$disabled" == true ]]; then
-    latest_commit="$(plutil -extract public_latest.commit raw -o - "$stage/channel.json" 2>/dev/null || true)"
+    latest_commit="$(plutil -extract "$latest_prefix.commit" raw -o - "$stage/channel.json" 2>/dev/null || true)"
     if [[ "$disabled_commit" =~ ^[0-9a-f]{40}$ && "$latest_commit" == "$disabled_commit" ]]; then
       channel=latest
     else
@@ -73,8 +78,9 @@ if [[ "$channel" == beta ]]; then
     fi
   fi
 fi
-if [[ "$channel" == beta ]]; then prefix=beta; alias=coded-miner-macos-arm64-beta-latest.tar.gz
-else prefix=public_latest; alias=coded-miner-macos-arm64-latest.tar.gz; fi
+if [[ "$channel" == beta ]]; then prefix=beta; else prefix="$latest_prefix"; fi
+alias=coded-miner-macos-arm64-beta-latest.tar.gz
+if [[ "$prefix" == public_latest ]]; then alias=coded-miner-macos-arm64-latest.tar.gz; fi
 version="$(plutil -extract "$prefix.version" raw -o - "$stage/channel.json")"
 commit="$(plutil -extract "$prefix.commit" raw -o - "$stage/channel.json")"
 status="$(plutil -extract "$prefix.status" raw -o - "$stage/channel.json" 2>/dev/null || true)"
@@ -97,6 +103,25 @@ mac_ready="$(plutil -extract "$prefix.assets.macos.ok" raw -o - "$stage/channel.
 }
 [[ "$version" == *"$commit"* ]] || { echo 'ERROR: source/version identity mismatch' >&2; exit 69; }
 cache="$cache_parent/$version"
+archive_sha=""
+archive_size=""
+core_profile="$(plutil -extract "$prefix.core_profile" raw -o - "$stage/channel.json" 2>/dev/null || true)"
+if [[ "$prefix" == macos_latest || "$core_profile" == 243 ]]; then
+  offer_channel="$(plutil -extract "$prefix.channel" raw -o - "$stage/channel.json")"
+  asset_prefix="$prefix.assets.macos"
+  archive_sha="$(plutil -extract "$asset_prefix.sha256" raw -o - "$stage/channel.json")"
+  archive_size="$(plutil -extract "$asset_prefix.size" raw -o - "$stage/channel.json")"
+  [[ "$core_profile" == 243 && "$offer_channel" == "$channel" \
+      && "$(plutil -extract "$asset_prefix.status" raw -o - "$stage/channel.json")" == published \
+      && "$(plutil -extract "$asset_prefix.name" raw -o - "$stage/channel.json")" == "$alias" \
+      && "$(plutil -extract "$asset_prefix.commit" raw -o - "$stage/channel.json")" == "$commit" \
+      && "$(plutil -extract "$asset_prefix.version" raw -o - "$stage/channel.json")" == "$version" \
+      && "$archive_sha" =~ ^[0-9a-f]{64}$ && "$archive_sha" =~ [1-9a-f] \
+      && "$archive_size" =~ ^[1-9][0-9]{0,8}$ ]] || {
+    echo 'ERROR: invalid macOS archive binding' >&2; exit 69;
+  }
+  cache="$cache_parent/$archive_sha"
+fi
 check_package() {
   local directory="$1"
   [[ -x "$directory/coded-miner/python/bin/python3" && -f "$directory/coded-miner/coded-package-check.py" ]] || return 1
@@ -118,7 +143,13 @@ if [[ ! -d "$cache" ]]; then
   [[ "$expected" =~ ^sha256:[0-9a-f]{64}$ && "$artifact_url" == "$download_base/$version/$alias" ]] || {
     echo 'ERROR: exact versioned Mac asset/digest not found' >&2; exit 69;
   }
+  [[ -z "$archive_sha" || "$expected" == "sha256:$archive_sha" ]] || {
+    echo 'ERROR: Mac channel and release archive SHA256 differ' >&2; exit 69;
+  }
   curl -fsSL --connect-timeout 5 --max-time 300 "$artifact_url" -o "$stage/package.tar.gz"
+  [[ -z "$archive_size" || "$(stat -f %z "$stage/package.tar.gz")" == "$archive_size" ]] || {
+    echo 'ERROR: Mac archive size differs from the channel offer' >&2; exit 69;
+  }
   actual="$(shasum -a 256 "$stage/package.tar.gz" | awk '{print $1}')"
   [[ "$actual" == "${expected#sha256:}" ]] || { echo 'ERROR: archive SHA256 mismatch' >&2; exit 69; }
   # The complete archive digest was verified before any extraction or execution.
@@ -137,9 +168,16 @@ check_package "$cache" || { echo 'ERROR: cached package failed integrity check; 
 # check stages/verifies only; it never starts, stops or signals a miner.
 if [[ "${CODED_MAC_STAGE_ONLY:-0}" == 1 ]]; then
   echo "MACOS_STAGE_READY source=$commit"
+  if [[ -n "$archive_sha" ]]; then
+    echo "MACOS_STAGE_OFFER channel=$channel archive_sha256=$archive_sha"
+  fi
   exit 0
 fi
 export CODED_MACOS_ONELINER_SOURCE="$commit"
-export CODED_MACOS_ONELINER_CHANNEL="$requested_channel"
+export CODED_MACOS_ONELINER_CHANNEL="$channel"
+export CODED_MACOS_ONELINER_ARCHIVE_SHA256="$archive_sha"
+export CODED_POOL_API_BASE="https://api.codedonqubic.com"
+export CODED_POOL_API_URL="$CODED_POOL_API_BASE"
+export CODED_RIG_ID="$worker"
 export CODED_MACOS_BOOTSTRAP_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 exec /bin/bash "$cache/coded-miner/coded-miner-macos" --pool "$pool" --wallet "$wallet" --worker "$worker" --backend "$backend" --threads "$threads"

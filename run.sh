@@ -50,8 +50,8 @@ if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 && ( "$coded_mac_native_
     echo 'MACOS_BOOTSTRAP_QUALIFICATION_OVERRIDE=1'
     exec /bin/bash "$CODED_MAC_BOOTSTRAP_LOCAL" "$@"
   fi
-  mac_bootstrap_commit=69190df45317f486e697c26f94be9610418a8942
-  mac_bootstrap_sha=1f5dd15dfe5d982b22064eebebb922891892366c218046ee3d2ba89864480b19
+  mac_bootstrap_commit=883451a43f7ffeb47c09799a6b59621b865d173f
+  mac_bootstrap_sha=7b8613fdc5a7fb06425d4e2da05761acdbb05e01acaa6af8e0d4098c71b4995d
   mac_bootstrap_dir="$HOME/.coded-miner/bootstrap"
   umask 077
   mkdir -p "$mac_bootstrap_dir"
