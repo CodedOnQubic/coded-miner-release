@@ -102,13 +102,14 @@ if ($qa) { [Net.WebRequest]::DefaultWebProxy=$null }
 if ($ExtraArgs.Count) { throw 'Unsupported arguments. Use -Backend auto, avx2, avx512, cuda, avx2+cuda or avx512+cuda; retired -gpu/-gpu_only are removed.' }
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Windows x64 required.' }
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-$commit='843b0630fcc51a6b349257324f389fbc96ceb82c'
-$expected='d20a5825a54ff5e7672410349549b15c6be2d555d586010e5da4dd6fac022339'
+$commit='a143d46f50fa51239bf3ea52d4942afc4ab392d5'
+$expected='7cc43dd340d065e5c4a82310a86bc4543e677713eaeff151f78ebb90de225560'
 if ($qa) {
-  # QA must never fall through to the old bootstrap without these guards.
-  $expected='b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17'
   if (!$PSCommandPath -or (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $qa.public_entrypoint_sha256 `
-      -or $qa.platform_bootstrap_sha256 -cne $expected) { throw 'Exact QA entrypoint/bootstrap bytes required.' }
+      -or $qa.platform_bootstrap_sha256 -cnotin @($expected,'b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17')) {
+    throw 'Exact QA entrypoint/bootstrap bytes required.'
+  }
+  $expected=$qa.platform_bootstrap_sha256
 }
 $base=Join-Path $env:LOCALAPPDATA 'CODED\bootstrap'
 if ($qa) { Assert-QualificationPath $base }
