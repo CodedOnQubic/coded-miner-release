@@ -1,18 +1,18 @@
 {
-  "version": "0.1.2",
-  "pub_date": "2026-12-14T10:39:59Z",
+  "version": "0.1.3",
+  "pub_date": "2026-12-14T10:56:03Z",
   "platforms": {
     "darwin-aarch64": {
-      "url": "https://github.com/CodedOnQubic/coded-miner-release/releases/download/app-v0.1.2/coded-miner-app-0.1.2-macos-arm64.app.tar.gz",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUTE4TjdRMDdtYnZxdHAyWGc4cElVb3d2ZytEbktaKzdENlpwenlZQ1UxK291SUNHeDlySUcxNGs0SkVNV0tTemNEdE1laG45Q2RQeVFsRE5HT3FSLzJZTjlCU2tGWmdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ0MzU3CWZpbGU6Q09ERUQgTWluZXIuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4yClVaR1o5MG9CNVp0a3k3Mityd1ZURXFyZVc5aDdlRmRsTlU2ZUNoSzJJQ1BabUZhTFlxVlQ4VnlFd0RiUi9VbnRad1ZCWE10L2dtdnA5R3BxMzcvUkF3PT0K"
+      "url": "https://github.com/CodedOnQubic/coded-miner-release/releases/download/app-v0.1.3/coded-miner-app-0.1.3-macos-arm64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUTE4TjdRMDdtYnFNZWw2YXRGM0orTVU4aXlVN2liZk5IU2pBT0c1MjV2MWlSV3hOUFN4enV5V3VYb2g4cHI1cDY2b1dSVDhkZVdlRlRldlFUWlIwWFhTYWVwMlplYndrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ1NTIwCWZpbGU6Q09ERUQgTWluZXIuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4zCjRZc1ZzQ0F5T3Zzc2M1QnlBVnRkYU1EZTd1OXp2SjAwMnZERmtFZWswc3FiUEtOMWx0MlppY1MrTlpCV2h0dDEvcDg3eEZkcnhsWG8xQzlwdWNmNkFBPT0K"
     },
     "windows-x86_64": {
-      "url": "https://github.com/CodedOnQubic/coded-miner-release/releases/download/app-v0.1.2/coded-miner-app-0.1.2-windows-x64-setup.exe",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUTE4TjdRMDdtYmdZelZ5SVFuSW83QnV6OCtabDg4OGh4MjByK0tPdnJqTnZRVkx5ZG94YVYxWW5JWGJFemkrampFUllWcGlRMnN6ZVF0Qm50dzhZZWJWNU0rakFJOEF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ0NDg1CWZpbGU6Y29kZWQtbWluZXItYXBwLTAuMS4yLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4yCnI2Y3lVYUtURHhyR2J0ZnA1M2s4Wk5mMHpKU1NoQmNyVXA3dTdzVXZvaDFKR3JaVHFKQVFGS2QrYU5wL3RSVGFsNHZROE9jdWluNnVFWUpOQlJiV0FBPT0K"
+      "url": "https://github.com/CodedOnQubic/coded-miner-release/releases/download/app-v0.1.3/coded-miner-app-0.1.3-windows-x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUTE4TjdRMDdtYnZNay8wcUJxN2F3cjVRRVlGYlAvMFZ0bGZIZVNvdHBBam5tNUh6QU8zMWZaaHpCMCtFVGswV28rRzIzS3JzRk1jKzYxVmdlUFk4cHE0ak5vMERObFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ1NjYwCWZpbGU6Y29kZWQtbWluZXItYXBwLTAuMS4zLXdpbmRvd3MteDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4zCm1YbURiY1Z1WUFNSnhiODJNbDdhM0ZPWGtvQ0xjM3pFT2NTdkFQZDFIVHpCVWZ4VFJtSFozNk55TEpPS1IvZmJnd2JKWDlrZjFIRm52MWhCNG9qeURBPT0K"
     },
     "linux-x86_64": {
-      "url": "https://github.com/CodedOnQubic/coded-miner-release/releases/download/app-v0.1.2/coded-miner-app-0.1.2-linux-x86_64.AppImage",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUTE4TjdRMDdtYm5FZkpOdWxVVk15Wi83dC9KT3o3UkdBd1RPK0F1ZG5OakNldEFFTGtWakN2ckhXZzZDakFMWmEyZ3hKQlFqOE1KaUtqcWtPbm9yVG5WcnYya3lvNVE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ0Nzk1CWZpbGU6Y29kZWQtbWluZXItYXBwLTAuMS4yLWxpbnV4LXg4Nl82NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMS4yCjBZekRLSVNWZWJvVEVtRmVPbzhENUhjaStlVm84bW9QNDhBcUxUcmF4OUt6eWNabGZxZG0rSzZZc3J4ZldKWHZwUTR4OEdrdWhvbTlUUGVuOUNMR0FBPT0K"
+      "url": "https://github.com/CodedOnQubic/coded-miner-release/releases/download/app-v0.1.3/coded-miner-app-0.1.3-linux-x86_64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRUTE4TjdRMDdtYm5abEZXeEFZL0NmdHdSQzhIQ1Qvdkl1Y2ZndGk0RUVVZ2l5OW1lWVk2eXUzYmNyUTg3OGJGZzFLekZUOTdyTUhGZ0hVdUNRN0dFNER0K2RlRzA1MGdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ1NzU5CWZpbGU6Y29kZWQtbWluZXItYXBwLTAuMS4zLWxpbnV4LXg4Nl82NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMS4zCnYzMHpTMzY4Szg5SXJoTDh4QXNEdVZ2ZjM3MUlkb2tKeWlwVXZENEEwWXlJZ2g5MFltK2FUQVBQZlloK1RTNW0wTWowTm9tR1VTZEszSFFVbWVlWkRBPT0K"
     }
   }
 }
