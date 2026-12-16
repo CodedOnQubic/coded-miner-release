@@ -43,3 +43,17 @@ foreach ($mode in @('auto','cuda','avx512','avx2','avx512+cuda','avx2+cuda')) {
   Check @{} $mode @() '' $mode ''
 }
 Write-Output "WINDOWS_BACKEND_SELECTION_PASS=$checks"
+
+# Both entry points must accept the requested mode before any network call.
+foreach ($file in @('run.ps1','run-windows.ps1')) {
+  $parsed=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $file),[ref]$tokens,[ref]$errors)
+  if ($errors.Count) { throw ($errors | Out-String) }
+  $backendParam=$parsed.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'Backend' }
+  $allowed=$backendParam.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' }
+  $values=@($allowed.PositionalArguments | ForEach-Object { $_.Value })
+  if (($values -join ',') -cne 'auto,hybrid,avx2,avx512,cuda,avx2+cuda,avx512+cuda') { throw "Backend list drift in $file" }
+}
+$helperSha=(Get-FileHash -LiteralPath (Join-Path $root 'run-windows.ps1') -Algorithm SHA256).Hash.ToLowerInvariant()
+$outer=Get-Content -LiteralPath (Join-Path $root 'run.ps1') -Raw
+if (!$outer.Contains(('$expected='''+$helperSha+''''))) { throw 'Outer must pin the reviewed helper' }
+Write-Output 'WINDOWS_BACKEND_PARAMETERS_AND_HELPER_PIN=OK'
