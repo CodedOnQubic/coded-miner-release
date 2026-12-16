@@ -67,15 +67,46 @@ case "$(plutil -type macos_latest "$stage/channel.json" 2>/dev/null || true)" in
   *) echo 'ERROR: invalid macOS Latest offer' >&2; exit 69 ;;
 esac
 if [[ "$channel" == beta ]]; then
-  disabled="$(plutil -extract beta_disabled.disabled raw -o - "$stage/channel.json" 2>/dev/null || true)"
-  disabled_commit="$(plutil -extract beta_disabled.commit raw -o - "$stage/channel.json" 2>/dev/null || true)"
-  if [[ "$disabled" == true ]]; then
-    latest_commit="$(plutil -extract "$latest_prefix.commit" raw -o - "$stage/channel.json" 2>/dev/null || true)"
-    if [[ "$disabled_commit" =~ ^[0-9a-f]{40}$ && "$latest_commit" == "$disabled_commit" ]]; then
-      channel=latest
-    else
-      echo 'ERROR: disabled Beta has no identical promoted Latest; refusing fallback' >&2; exit 69
-    fi
+  # Only an absent or explicitly withdrawn platform offer permits fallback.
+  # A malformed or unverified package stays on its own verification path.
+  value_type() { plutil -type "$1" "$stage/channel.json" 2>/dev/null || true; }
+  read_value() { plutil -extract "$1" raw -o - "$stage/channel.json" 2>/dev/null || true; }
+  fallback=0
+  case "$(value_type beta_disabled)" in
+    ''|'(any)') ;;
+    dictionary)
+      [[ "$(value_type beta_disabled.disabled)" == bool ]] || exit 69
+      if [[ "$(read_value beta_disabled.disabled)" == true ]]; then
+        disabled_commit="$(read_value beta_disabled.commit)"
+        active_commit="$(read_value beta.commit)"
+        [[ -z "$disabled_commit" || ( "$disabled_commit" =~ ^[0-9a-f]{40}$ && ( -z "$active_commit" || "$active_commit" == "$disabled_commit" ) ) ]] || exit 69
+        fallback=1
+      fi ;;
+    *) exit 69 ;;
+  esac
+  if [[ "$fallback" == 0 ]]; then
+    case "$(value_type beta)" in
+      ''|'(any)') fallback=1 ;;
+      dictionary)
+        [[ "$(read_value beta.channel)" == beta && "$(value_type beta.assets)" == dictionary ]] || exit 69
+        case "$(value_type beta.assets.macos)" in
+          ''|'(any)') fallback=1 ;;
+          dictionary)
+            [[ "$(value_type beta.assets.macos.ok)" == bool ]] || exit 69
+            if [[ "$(read_value beta.assets.macos.ok)" == false && "$(read_value beta.assets.macos.status)" == pending ]]; then
+              for field in commit version sha256 size; do
+                case "$(value_type "beta.assets.macos.$field")" in ''|'(any)') ;; *) exit 69 ;; esac
+              done
+              fallback=1
+            fi ;;
+          *) exit 69 ;;
+        esac ;;
+      *) exit 69 ;;
+    esac
+  fi
+  if [[ "$fallback" == 1 ]]; then
+    [[ "$latest_prefix" == macos_latest ]] || { echo 'ERROR: no compatible macOS Latest available' >&2; exit 69; }
+    channel=latest
   fi
 fi
 if [[ "$channel" == beta ]]; then prefix=beta; else prefix="$latest_prefix"; fi
@@ -90,13 +121,6 @@ for readiness in "$status" "$release_stage"; do
     *) echo 'ERROR: Mac channel is not ready; refusing partial release' >&2; exit 69 ;;
   esac
 done
-if [[ "$channel" == beta ]]; then
-  disabled="$(plutil -extract beta_disabled.disabled raw -o - "$stage/channel.json" 2>/dev/null || true)"
-  disabled_commit="$(plutil -extract beta_disabled.commit raw -o - "$stage/channel.json" 2>/dev/null || true)"
-  if [[ "$disabled" == true && ( -z "$disabled_commit" || "$disabled_commit" == "$commit" ) ]]; then
-    echo 'ERROR: selected Beta is disabled; refusing channel fallback' >&2; exit 69
-  fi
-fi
 mac_ready="$(plutil -extract "$prefix.assets.macos.ok" raw -o - "$stage/channel.json" 2>/dev/null || true)"
 [[ "$version" =~ ^[A-Za-z0-9_.+-]+$ && "$commit" =~ ^[0-9a-f]{40}$ && "$mac_ready" == true ]] || {
   echo "ERROR: no qualified native Mac package on $channel; refusing legacy/channel fallback" >&2; exit 69;

@@ -119,6 +119,41 @@ printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG
         self.assertFalse(self.output.exists())
         self.assertFalse(any(path.startswith('/download/') for path in self.downloads))
 
+    def test_beta_preference_selects_verified_platform_latest(self):
+        original = self.feed['beta']
+        for beta in (None, dict(original, assets={}),
+                     dict(original, assets={'macos': dict(ok=False, status='pending', commit=None, version=None)})):
+            with self.subTest(beta=beta):
+                self.feed['beta'] = beta
+                result = self.run_bootstrap('--beta', stage_only=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('MACOS_STAGE_OFFER channel=latest ', result.stdout)
+                self.assertFalse(self.output.exists())
+        self.feed['beta'] = original
+        fresh = self.run_bootstrap('--beta', stage_only=True)
+        self.assertIn('MACOS_STAGE_OFFER channel=beta ', fresh.stdout)
+        self.assertEqual(sum(p.startswith('/download/') for p in self.downloads), 1)
+
+    def test_withdrawn_beta_can_use_distinct_scoped_latest(self):
+        pin = '3' * 40
+        self.feed['beta'].update(commit=pin, version=VERSION.replace(COMMIT, pin))
+        self.feed['beta']['assets']['macos'].update(commit=pin, version=self.feed['beta']['version'])
+        self.feed['beta_disabled'] = dict(disabled=True, commit=pin)
+        run = self.run_bootstrap('--beta', stage_only=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('MACOS_STAGE_OFFER channel=latest ', run.stdout)
+
+    def test_beta_error_cannot_run_another_package(self):
+        for bad in (dict(self.asset, ok=False, status='failed'), dict(self.asset, sha256='bad'),
+                    dict(self.asset, ok=False, status='pending'), dict(self.asset, ok='true')):
+            self.feed['beta']['assets']['macos'] = bad
+            self.assertNotEqual(self.run_bootstrap('--beta').returncode, 0)
+            self.assertFalse(self.output.exists())
+        del self.feed['beta']
+        self.feed['macos_latest'] = None
+        self.assertNotEqual(self.run_bootstrap('--beta').returncode, 0)
+        self.assertFalse(self.output.exists())
+
     def test_unavailable_platform_does_not_run_legacy_package(self):
         self.feed['macos_latest'] = None
         result = self.run_bootstrap('--latest')
