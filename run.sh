@@ -35,7 +35,7 @@ expected = {
     "linux_artifact_contract.py": "244bfff1dc8d0c5a1bbf901a8cc3d76569a5b146c7dfaf070ef3e85e47216426",
     "owner.py": "e85cc4e6d848ce1e17644840739612f846604a200c59681055efa4d335982e5a",
     "readers.json": "1887bba9e5bdd108b4763042b8f93324e5cae4addc39ff1f7a30197246123fcb",
-    "stage.py": "8fd5b845367fdaab4f30c96317578a5fbc9fba67db534c2eecdebae243be3839"
+    "stage.py": "8c588b27931a90ff0cf113cc2eca123f5b0c16e0446a2d4e036492853b0d8da6"
 }
 check({f.name for f in root.iterdir()} == set(expected) | {"SHA256SUMS", "coded-miner-stage.socket", "coded-miner-stage@.service"})
 for name, digest in expected.items():

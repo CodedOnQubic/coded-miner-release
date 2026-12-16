@@ -37,6 +37,28 @@ def checked(reader, root, offer):
             'root': str(root)}
 
 
+def prepare_public_access(root):
+    """Only the verified, unpublished incoming directory may be normalized."""
+    for path in root.rglob('*'):
+        info = path.lstat()
+        require(info.st_uid == 0 and not info.st_mode & 0o7022 and
+                (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) and info.st_nlink == 1),
+                'unsafe member')
+        mode = stat.S_IMODE(info.st_mode)
+        if path.relative_to(root).as_posix() in PUBLIC_POLICY:
+            # tarfile can restore a 0400 member as 0600 under its data filter.
+            require(stat.S_ISREG(info.st_mode) and mode in (0o400, 0o600, 0o444, 0o644),
+                    'unexpected public policy permissions')
+            if mode != 0o444:
+                path.chmod(0o444)
+                result = path.lstat()
+                require(os.path.samestat(info, result) and stat.S_IMODE(result.st_mode) == 0o444,
+                        'public policy permissions changed')
+        else:
+            require(mode & 0o004 and (not stat.S_ISDIR(info.st_mode) or mode & 0o001),
+                    'unreadable public package member')
+
+
 def stage(reader, store, channel, digest):
     reader.ancestry(store)
     lock = os.open(store / '.stage.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -54,14 +76,7 @@ def stage(reader, store, channel, digest):
                 candidate.mkdir(mode=0o700)
                 reader.extract_install(candidate, download)
                 root = candidate / 'coded-miner'
-                # The public archive includes three root-readable manifest inputs. Expose read
-                # access only for these already public bytes. No file receives extra write bits.
-                for path in root.rglob('*'):
-                    info = path.lstat()
-                    require(info.st_uid == 0 and not info.st_mode & 0o7022 and
-                            (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)), 'unsafe member')
-                    if path.relative_to(root).as_posix() in PUBLIC_POLICY and stat.S_IMODE(info.st_mode) == 0o400:
-                        path.chmod(0o444)
+                prepare_public_access(root)
                 checked(reader, root, offer)
                 candidate.chmod(0o755)
                 os.rename(candidate, destination)

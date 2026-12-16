@@ -52,6 +52,42 @@ class Desktop(unittest.TestCase):
             with self.assertRaises(ValueError):
                 owner.check_run_policy(rules,values)
 
+    def test_only_three_public_policies_normalized(self):
+        # Model extraction modes without requiring the test process to own root files.
+        real_lstat = Path.lstat
+        def root_info(path):
+            row = list(real_lstat(path))
+            row[4] = 0
+            return owner.os.stat_result(row)
+        other = self.root/'regular'
+        other.write_bytes(b'unchanged')
+        other.chmod(0o644)
+        with patch.object(Path, 'lstat', root_info):
+            for mode in (0o400, 0o600, 0o444, 0o644):
+                for name in stage.PUBLIC_POLICY:
+                    p = self.root/name
+                    p.touch()
+                    p.chmod(mode)
+                stage.prepare_public_access(self.root)
+                for name in stage.PUBLIC_POLICY:
+                    self.assertEqual((self.root/name).stat().st_mode & 0o777, 0o444)
+                self.assertEqual(other.stat().st_mode & 0o777, 0o644)
+            other.chmod(0o600)
+            with self.assertRaises(ValueError):
+                stage.prepare_public_access(self.root)
+            self.assertEqual(other.stat().st_mode & 0o777, 0o600)
+            other.chmod(0o644)
+            policy = self.root/'work-authority-build-pins.json'
+            for mode in (0o666, 0o700, 0o640):
+                policy.chmod(mode)
+                with self.assertRaises(ValueError):
+                    stage.prepare_public_access(self.root)
+                self.assertEqual(policy.stat().st_mode & 0o777, mode)
+            policy.unlink()
+            policy.symlink_to(other)
+            with self.assertRaises(ValueError):
+                stage.prepare_public_access(self.root)
+
     def test_exact_request(self):
         for ch in ('beta','latest'):
             self.assertEqual(stage.parse((ch+' '+SHA+'\n').encode()), (ch,SHA))
