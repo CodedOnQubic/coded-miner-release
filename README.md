@@ -46,11 +46,13 @@ The Miner App and Start Mining use the same five choices. Choose a channel and a
 
 **Auto CPU + CUDA** requires a compatible NVIDIA GPU and driver. The EP243 Windows launcher checks the hybrid instructions in the verified Native2 package. If AVX512 is available only for CPU mining, the launcher checks AVX2 for hybrid mining. If the GPU check or the detector fails, the miner stays stopped. Choose **Auto CPU** to mine without CUDA.
 
-The **Auto CPU** presets in Start Mining and the Miner App use one fewer than the available logical CPUs, limited to 1–1,024. For manual CPU mining use 1–1,024 threads, subject to the host limit in the app. In hybrid mode the manual number selects **1–512 CPU threads**. The EP243 package supplies 512 additional CUDA workers. Leave the thread setting on Auto to use the package's hybrid default. The Windows package caps the default 24 CPU workers at the available CPU count. Existing saved layouts still require a compatible restart.
+With **CPU threads** set to **Auto**, Start Mining and the Miner App use one fewer than the available logical CPUs for **Auto CPU**, **AVX512** and **AVX2**, limited to 1–1,024. A 32-thread host uses 31 CPU workers. If you call the Windows script directly with no thread count, the package may use all logical CPUs. Use the generated one-liner for the same setting as the app.
+
+For manual CPU mining use 1–1,024 threads, subject to the host limit in the app. In hybrid mode the manual number selects **1–512 CPU threads**. The EP243 package supplies 512 additional CUDA workers. Leave the thread setting on Auto to use the package's hybrid default. The Windows package caps the default 24 CPU workers at the available CPU count. Existing saved layouts still require a compatible restart.
 
 Existing scripts can also select explicit pairs. Use `-avx512 -cuda` or `-avx2 -cuda` on Linux and `-Backend avx512+cuda` or `-Backend avx2+cuda` on Windows. These choices require the specified CPU backend.
 
-Start Mining shows availability for each mode.
+Check the selected channel for a compatible package before starting.
 
 ---
 
@@ -114,6 +116,8 @@ Threads are automatic by default. Add `--threads 8` to use eight CPU threads.
 ---
 
 # 🐧 Linux
+
+**EP243 desktop prerequisite** · The official installer must verify the archive and record its origin in a protected installation for the selected channel. A user-owned archive copy alone cannot start the miner. If the launcher reports `protected canonical published-install ancestry`, keep the existing miner state and wait for the compatible desktop installer.
 
 * Open a terminal
 * Paste the one-liner
