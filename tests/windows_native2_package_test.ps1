@@ -6,10 +6,17 @@ $root=Split-Path -Parent $PSScriptRoot
 $tokens=$null; $errors=$null
 $script=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'run-windows.ps1'),[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw ($errors | Out-String) }
-foreach ($name in @('Qualification-Timeout','Sha','Read-ArchiveHashes','Check-Package')) {
+foreach ($name in @('Windows-PackageCacheName','Qualification-Timeout','Sha','Read-ArchiveHashes','Check-Package')) {
   $function=$script.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name},$true)
   if (!$function) { throw "Missing production function $name" }
   . ([scriptblock]::Create($function.Extent.Text))
+}
+$candidateVersion='v1-beta-'+('a'*40)
+$candidateSha='b'*64
+if ((Windows-PackageCacheName @{window_id='qa-window'} $candidateSha $candidateVersion) -cne $candidateVersion -or
+    (Windows-PackageCacheName $null $candidateSha $candidateVersion) -cne $candidateSha -or
+    (Windows-PackageCacheName $null '' $candidateVersion) -cne $candidateVersion) {
+  throw 'Private qualification and public package cache paths disagree with their runtime.'
 }
 function Expect-Error($Action,[string]$Message) {
   try { & $Action } catch { if ($_ -notlike ('*'+$Message+'*')) { throw }; return }

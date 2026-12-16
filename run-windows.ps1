@@ -125,6 +125,11 @@ function Read-Json([string]$Uri) {
     Invoke-RestMethod -UseBasicParsing -Uri $Uri -UserAgent 'CODED-Windows-Public' -TimeoutSec 30
   }
 }
+function Windows-PackageCacheName($Qualification,[string]$ArchiveSha,[string]$Version) {
+  # The private qualification runtime validates its version directory and retained archive separately.
+  if ($Qualification -or !$ArchiveSha) { return $Version }
+  return $ArchiveSha
+}
 function Sha([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
 function Read-ArchiveHashes([string]$Archive) {
   # Read exact raw bytes through the system tar, without a host Python/toolchain.
@@ -284,7 +289,7 @@ do {
     $archiveSha=$asset.sha256
     $archiveSize=[long]$asset.size
   }
-  $cacheName=if($archiveSha){$archiveSha}else{$entry.version}
+  $cacheName=Windows-PackageCacheName $qa $archiveSha $entry.version
   $cache=Join-Path $cacheParent $cacheName
   $root=Join-Path $cache 'coded-miner'
   if (!(Test-Path -LiteralPath $cache)) {
