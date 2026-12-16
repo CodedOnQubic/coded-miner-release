@@ -106,12 +106,15 @@ cache="$cache_parent/$version"
 archive_sha=""
 archive_size=""
 core_profile="$(plutil -extract "$prefix.core_profile" raw -o - "$stage/channel.json" 2>/dev/null || true)"
-if [[ "$prefix" == macos_latest || "$core_profile" == 243 ]]; then
+if [[ "$prefix" == macos_latest || "$core_profile" =~ ^(243|244)$ ]]; then
+  [[ "$(plutil -type "$prefix.core_profile" "$stage/channel.json")" == integer ]] || {
+    echo 'ERROR: invalid macOS core profile' >&2; exit 69;
+  }
   offer_channel="$(plutil -extract "$prefix.channel" raw -o - "$stage/channel.json")"
   asset_prefix="$prefix.assets.macos"
   archive_sha="$(plutil -extract "$asset_prefix.sha256" raw -o - "$stage/channel.json")"
   archive_size="$(plutil -extract "$asset_prefix.size" raw -o - "$stage/channel.json")"
-  [[ "$core_profile" == 243 && "$offer_channel" == "$channel" \
+  [[ "$core_profile" =~ ^(243|244)$ && "$offer_channel" == "$channel" \
       && "$(plutil -extract "$asset_prefix.status" raw -o - "$stage/channel.json")" == published \
       && "$(plutil -extract "$asset_prefix.name" raw -o - "$stage/channel.json")" == "$alias" \
       && "$(plutil -extract "$asset_prefix.commit" raw -o - "$stage/channel.json")" == "$commit" \

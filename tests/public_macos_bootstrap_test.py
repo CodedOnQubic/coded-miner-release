@@ -100,6 +100,25 @@ printf '%s\n' "$CODED_MACOS_ONELINER_CHANNEL" "$CODED_POOL_API_BASE" "$CODED_RIG
         return subprocess.run(['/bin/bash', str(ROOT / 'run.sh'), '--backend=mac', *args], env=env,
                               text=True, capture_output=True, timeout=30)
 
+    def test_ep244_stage_reports_archive_and_reuses_it_after_promotion(self):
+        for key in ('beta', 'macos_latest'):
+            self.feed[key]['core_profile'] = 244
+        for channel in ('beta', 'latest'):
+            result = self.run_bootstrap('--beta', stage_only=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'MACOS_STAGE_OFFER channel={channel} archive_sha256={self.digest}', result.stdout)
+            self.feed['beta_disabled'] = {'disabled': True, 'commit': COMMIT}
+        self.assertEqual(sum(p.startswith('/download/') for p in self.downloads), 1)
+        self.assertFalse(self.output.exists())
+
+    def test_ep244_cannot_fall_back_to_version_only_on_bad_digest(self):
+        self.feed['beta']['core_profile'] = 244
+        self.feed['beta']['assets']['macos']['sha256'] = 'f' * 64
+        result = self.run_bootstrap('--beta', stage_only=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(p.startswith('/download/') for p in self.downloads))
+        self.assertFalse(self.output.exists())
+
     def test_promoted_beta_reuses_same_archive_and_passes_effective_channel(self):
         stage = self.run_bootstrap('--beta', stage_only=True)
         self.assertEqual(stage.returncode, 0, stage.stderr)
