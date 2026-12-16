@@ -152,7 +152,7 @@ function Read-ArchiveHashes([string]$Archive) {
     if ($file) { $file.Dispose() };$process.Dispose()
   }
 }
-function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$ArchiveSha,[long]$ArchiveSize) {
+function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$ArchiveSha,[long]$ArchiveSize,$OfferProfile) {
   $archiveHashes=$null
   $archive=Join-Path (Split-Path -Parent $Root) 'package.tar.gz'
   if ($qa) {
@@ -177,8 +177,13 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$Arch
   $manifest=Get-Content -LiteralPath (Join-Path $Root 'release_manifest.json') -Raw | ConvertFrom-Json
   $legacy=$manifest.schema -ceq 'coded.windows.ant-v1306.v1' `
       -and $manifest.publication_authorized -eq $true -and $manifest.population -eq 32 -and $manifest.ann_bytes -eq 1088
-  $native=$manifest.schema -ceq 'coded.windows.ant-v1306.core243.v1' `
+  $p243=$manifest.schema -ceq 'coded.windows.ant-v1306.core243.v1' `
       -and $manifest.core_profile -eq 243 -and $manifest.population -eq 1024 -and $manifest.ann_bytes -eq 34816 `
+      -and $manifest.cuda_abi -eq 3
+  $p244=$manifest.schema -ceq 'coded.windows.ant-v1306.core244.v1' `
+      -and $manifest.core_profile -eq 244 -and $manifest.population -eq 128 -and $manifest.ann_bytes -eq 1664 `
+      -and $manifest.cuda_abi -eq 4 -and $manifest.cuda_live_abi -eq 2 -and $manifest.work_protocol_version -eq 2
+  $native=($p243 -or $p244) -and $manifest.core_profile -eq $OfferProfile `
       -and $manifest.release_intent -ceq 'native2_finalized' -and $manifest.channel_activation -ceq 'qualified_beta_only' `
       -and $manifest.native_validation_state -ceq 'PASS_OFFLINE_CALCULATION_PARITY' `
       -and $manifest.preparation_only -is [bool] -and !$manifest.preparation_only `
@@ -189,7 +194,7 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$Arch
       -or $manifest.branch -ne 'coded-miner-1.0-anthill' -or $manifest.publishable_source -ne $true `
       -or $manifest.runtime_compilation -ne $false -or $manifest.host_python_required -ne $false `
       -or $manifest.windows_work_state_bank_enabled -ne $true -or $manifest.work_state_bank_reader_version -ne 3 `
-      -or $manifest.cuda_abi -ne 3 -or $manifest.cuda_thread_selection -ne 'explicit-per-call-argument') {
+      -or ($legacy -and $manifest.cuda_abi -ne 3) -or $manifest.cuda_thread_selection -ne 'explicit-per-call-argument') {
     throw 'Qualified native Windows package contract missing.'
   }
   $hashes=Get-Content -LiteralPath (Join-Path $Root 'package-sha256.json') -Raw | ConvertFrom-Json
@@ -232,7 +237,10 @@ do {
     $channel='latest'
   }
   $entry=if($channel -eq 'beta'){$metadata.beta}else{$latest}
-  $useScopedOffer=!$qa -and (($channel -eq 'latest' -and $scopedLatest) -or $entry.core_profile -eq 243)
+  if ($entry.core_profile -in @(243,244) -and $entry.core_profile -isnot [int] -and $entry.core_profile -isnot [long]) {
+    throw 'Expected an integer Windows profile.'
+  }
+  $useScopedOffer=!$qa -and (($channel -eq 'latest' -and $scopedLatest) -or $entry.core_profile -in @(243,244))
   if ($qa) {
     $assetReady=$entry.assets.windows.materialized -is [bool] -and $entry.assets.windows.materialized -eq $true -and $entry.assets.windows.ok -ne $true
     $contractReady=$entry.qualification_contract -ceq 'coded.windows.staged-onboarding.v1' `
@@ -258,7 +266,7 @@ do {
   if ($qa -and (!$qa.packages.ContainsKey($entry.version) -or $qa.packages[$entry.version].source_commit -cne $entry.commit)) { throw 'QA channel requested an unreviewed package.' }
   if ($useScopedOffer) {
     $asset=$entry.assets.windows
-    if ($entry.channel -cne $channel -or $entry.core_profile -ne 243 `
+    if ($entry.channel -cne $channel -or $entry.core_profile -notin @(243,244) `
         -or $entry.release_profile -cne 'anthill-v1306-unified-beta' -or $asset.ok -isnot [bool] -or !$asset.ok `
         -or $asset.status -cne 'published' -or $asset.name -cne $alias -or $asset.commit -cne $entry.commit `
         -or $asset.version -cne $entry.version -or $asset.sha256 -cnotmatch '^[0-9a-f]{64}$' `
@@ -266,7 +274,7 @@ do {
         -or $asset.size -lt 1 -or $asset.size -gt 134217728) { throw 'Invalid Windows archive binding.' }
     $archiveSha=$asset.sha256
     $archiveSize=[long]$asset.size
-  } elseif ($qa -and $entry.core_profile -eq 243) {
+  } elseif ($qa -and $entry.core_profile -in @(243,244)) {
     $asset=$entry.assets.windows
     if ($channel -cne 'beta' -or $entry.release_profile -cne 'anthill-v1306-unified-beta' `
         -or $asset.sha256 -cne $qa.packages[$entry.version].archive_sha256 `
@@ -313,14 +321,14 @@ do {
     if ($LASTEXITCODE -ne 0 -or @($listing | Where-Object {$_ -notmatch '^[-d]'}).Count) { throw 'Archive links/special files rejected.' }
     & tar.exe -xzf $archive -C $stage
     if ($LASTEXITCODE -ne 0) { throw 'Archive extraction failed.' }
-    Check-Package (Join-Path $stage 'coded-miner') $entry.commit $entry.version $archiveSha $archiveSize
+    Check-Package (Join-Path $stage 'coded-miner') $entry.commit $entry.version $archiveSha $archiveSize $entry.core_profile
     if (!$qa -and !$archiveSha) { Remove-Item -LiteralPath $archive }
     try { [IO.Directory]::Move($stage,$cache) } catch {
       if (!(Test-Path -LiteralPath $cache)) { throw }
       # A concurrent verified installation wins; its bytes are checked below.
     }
   }
-  Check-Package $root $entry.commit $entry.version $archiveSha $archiveSize
+  Check-Package $root $entry.commit $entry.version $archiveSha $archiveSize $entry.core_profile
   if ($archiveSha -and !$qa) {
     $closing=Read-Json $channelUrl
     if ($requestedChannel -ceq 'beta' -and $closing.beta_disabled.disabled -eq $true) {
@@ -328,7 +336,8 @@ do {
     } elseif ($requestedChannel -cne $channel) { throw 'Windows channel changed during verification.' }
     $closedOffer=if($channel -ceq 'beta'){$closing.beta}else{$closing.windows_latest}
     $closedAsset=$closedOffer.assets.windows
-    if ($closedOffer.channel -cne $channel -or $closedOffer.core_profile -ne 243 `
+    if ($closedOffer.channel -cne $channel -or $closedOffer.core_profile -ne $entry.core_profile `
+        -or ($closedOffer.core_profile -isnot [int] -and $closedOffer.core_profile -isnot [long]) `
         -or $closedOffer.release_profile -cne 'anthill-v1306-unified-beta' -or $closedOffer.commit -cne $entry.commit `
         -or $closedOffer.version -cne $entry.version -or $closedAsset.ok -isnot [bool] -or !$closedAsset.ok `
         -or $closedAsset.status -cne 'published' -or $closedAsset.commit -cne $entry.commit `
