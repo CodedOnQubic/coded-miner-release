@@ -258,23 +258,53 @@ function Resolve-WindowsBackend([string]$Requested,[string]$Root,[string]$Archiv
   return $selected
 }
 
+# Resolve an OS-specific preference both before and after archive verification.
+# Only absence or a deliberate withdrawal selects the OS Latest path.
+function Resolve-WindowsChannel($Status,[string]$Preference,[bool]$Qualification) {
+  if ($Qualification -or $Preference -ceq 'latest') { return $Preference }
+  $disabled=$Status.beta_disabled
+  if ($null -ne $disabled -and $disabled.disabled -isnot [bool]) {
+    throw 'Invalid Beta disable status.'
+  }
+  $candidate=$Status.beta
+  if ($disabled.disabled -eq $true -and $disabled.commit -and
+      ($disabled.commit -cnotmatch '^[0-9a-f]{40}$' -or ($candidate.commit -and $disabled.commit -cne $candidate.commit))) {
+    throw 'Windows Beta disable scope changed.'
+  }
+  $missing=$null -eq $candidate
+  if (!$missing -and $disabled.disabled -ne $true) {
+    if ($candidate.channel -cne 'beta' -or $null -eq $candidate.assets -or
+        ($candidate.assets -isnot [pscustomobject] -and $candidate.assets -isnot [hashtable])) {
+      throw 'Invalid Windows Beta metadata.'
+    }
+    $asset=$candidate.assets.windows
+    $missing=$null -eq $asset -or ($asset.ok -is [bool] -and !$asset.ok -and $asset.status -ceq 'pending' -and
+        !$asset.commit -and !$asset.version -and !$asset.sha256 -and !$asset.size)
+  }
+  if (!$missing -and $disabled.disabled -ne $true) { return 'beta' }
+  # The legacy global pointer cannot authenticate a Windows fallback.
+  if ($null -eq $Status.windows_latest -or $Status.windows_latest.core_profile -ne 243) {
+    throw 'No compatible Windows Latest for this Beta preference.'
+  }
+  return 'latest'
+}
+
+function Resolve-WindowsThreads([string]$Mode,[int]$Count,[int]$Available) {
+  if ($Mode -eq 'cuda' -or $Count -ne 0) { return $Count }
+  $limit=if ($Mode -eq 'hybrid' -or $Mode -like '*+cuda') { 512 } else { 1024 }
+  return [Math]::Max(1,[Math]::Min($limit,($Available-1)))
+}
+
 $requestedChannel=$channel
 $cacheParent=Join-Path $env:LOCALAPPDATA 'CODED\packages\windows'
 if ($qa) { Assert-QualificationPath $cacheParent }
 New-Item -ItemType Directory -Force -Path $cacheParent | Out-Null
 do {
   if ($qa) { Assert-QualificationPath $cacheParent;$null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool }
-  $channel=$requestedChannel
   $metadata=Read-Json $channelUrl
   $scopedLatest=!$qa -and $null -ne $metadata.windows_latest
   $latest=if($scopedLatest){$metadata.windows_latest}else{$metadata.public_latest}
-  if ($Beta -and $metadata.beta_disabled.disabled -eq $true) {
-    if ($metadata.beta_disabled.commit -notmatch '^[0-9a-f]{40}$' `
-        -or $metadata.beta_disabled.commit -ne $latest.commit) {
-      throw 'Disabled Beta has no identical promoted Latest.'
-    }
-    $channel='latest'
-  }
+  $channel=Resolve-WindowsChannel $metadata $requestedChannel ([bool]$qa)
   $entry=if($channel -eq 'beta'){$metadata.beta}else{$latest}
   $useScopedOffer=!$qa -and (($channel -eq 'latest' -and $scopedLatest) -or $entry.core_profile -eq 243)
   if ($qa) {
@@ -367,12 +397,14 @@ do {
   Check-Package $root $entry.commit $entry.version $archiveSha $archiveSize
   if ($archiveSha -and !$qa) {
     $closing=Read-Json $channelUrl
-    if ($requestedChannel -ceq 'beta' -and $closing.beta_disabled.disabled -eq $true) {
-      if ($channel -cne 'latest' -or $closing.beta_disabled.commit -cne $entry.commit) { throw 'Windows channel changed during verification.' }
-    } elseif ($requestedChannel -cne $channel) { throw 'Windows channel changed during verification.' }
+    if ((Resolve-WindowsChannel $closing $requestedChannel $false) -cne $channel) {
+      throw 'Windows channel changed during verification.'
+    }
     $closedOffer=if($channel -ceq 'beta'){$closing.beta}else{$closing.windows_latest}
     $closedAsset=$closedOffer.assets.windows
-    if ($closedOffer.channel -cne $channel -or $closedOffer.core_profile -ne 243 `
+    if (($channel -ceq 'beta' -and ($closedOffer.status -cne 'completed' -or $closedOffer.stage -cne 'complete' -or $closedOffer.public_onboarding_contract -cne 'coded.public.onboarding.v1')) -or
+        $closedOffer.status -cne $entry.status -or $closedOffer.stage -cne $entry.stage -or
+        $closedOffer.channel -cne $channel -or $closedOffer.core_profile -ne 243 `
         -or $closedOffer.release_profile -cne 'anthill-v1306-unified-beta' -or $closedOffer.commit -cne $entry.commit `
         -or $closedOffer.version -cne $entry.version -or $closedAsset.ok -isnot [bool] -or !$closedAsset.ok `
         -or $closedAsset.status -cne 'published' -or $closedAsset.commit -cne $entry.commit `
@@ -397,8 +429,9 @@ do {
   $env:CODED_WINDOWS_BOOTSTRAP_SHA256=Sha $PSCommandPath
   $env:CODED_WINDOWS_REQUESTED_CHANNEL=$requestedChannel
   $env:CODED_WINDOWS_EFFECTIVE_CHANNEL=$channel
+  $runtimeThreads=Resolve-WindowsThreads $effectiveBackend $Threads ([Environment]::ProcessorCount)
   $arguments=@('-I','-B',(Join-Path $root 'windows_runtime.py'),'--root',$root,'--wallet',$Wallet,
-    '--worker',$Worker,'--backend',$effectiveBackend,'--threads',[string]$Threads,'--pool',$Pool)
+    '--worker',$Worker,'--backend',$effectiveBackend,'--threads',[string]$runtimeThreads,'--pool',$Pool)
   if ($qa) {
     $null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
     $arguments+=@('--qualification-only','--qualification-updates','--qualification-plan',$QualificationPlan,'--qualification-plan-sha256',$QualificationPlanSha256)
