@@ -375,7 +375,7 @@ PYCOMMIT
 
     effective_anchor = "coded_m1091v51p_kill_current_public_children() {"
     effective_override = r'''# M1091V64B_PLATFORM_EXACT_BETA_AUTOUPDATE
-coded_m1091v51p_effective_release_line() {
+coded_public_select_release() {
   local pool status_json wants_beta
   pool="${CODED_POOL_API_URL:-${POOL_API_URL:-https://api.codedonqubic.com}}"
   wants_beta=0
@@ -383,8 +383,14 @@ coded_m1091v51p_effective_release_line() {
     1|yes|YES|true|TRUE|beta|BETA) wants_beta=1 ;;
   esac
 
-  status_json="$(curl -fsSL --connect-timeout 5 --max-time 15 "${pool%/}/admin/release/channel-status?cb=$(date +%s)" 2>/dev/null || true)"
+  if [ "${PLATFORM:-}" = linux-amd64 ]; then
+    status_json="$(curl -fsS --proto '=https' --connect-timeout 5 --max-time 15 \
+      "https://api.codedonqubic.com/admin/release/channel-status?cb=$(date +%s)")" || return 69
+  else
+    status_json="$(curl -fsSL --connect-timeout 5 --max-time 15 "${pool%/}/admin/release/channel-status?cb=$(date +%s)" 2>/dev/null || true)"
+  fi
   if [ -z "$status_json" ]; then
+    [ "${PLATFORM:-}" != linux-amd64 ] || return 69
     printf '%s|%s|%s|%s|%s\n' \
       "${CODED_RELEASE_CHANNEL:-latest}" \
       "${CODED_RELEASE_VERSION:-${RELEASE_VERSION:-}}" \
@@ -399,6 +405,65 @@ import json,os,re,sys
 want_beta=sys.argv[1]=="1"
 platform=sys.argv[2] or ""
 repo="https://github.com/CodedOnQubic/coded-miner-release/releases"
+if platform == "linux-amd64":
+    # The Linux archive keeps its immutable Beta tag on promotion. The global
+    # public_latest entry can belong to a different generation or platform.
+    def require(ok):
+        if not ok:
+            raise SystemExit("ERROR: invalid or unavailable Linux offer")
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs))
+        return obj
+    def pin(value, length):
+        return (type(value) is str and re.fullmatch("[0-9a-f]{%d}" % length, value)
+                and value != "0" * length)
+    try:
+        feed = json.loads(os.environ["STATUS_JSON"], object_pairs_hook=unique)
+    except ValueError:
+        raise SystemExit("ERROR: invalid channel response")
+    require(type(feed) is dict)
+    beta = feed.get("beta")
+    def available():
+        if beta is None:
+            return False
+        require(type(beta) is dict and beta.get("channel") == "beta")
+        disabled = feed.get("beta_disabled")
+        if disabled is not None:
+            require(type(disabled) is dict and type(disabled.get("disabled")) is bool)
+            if disabled["disabled"]:
+                target = disabled.get("commit")
+                require(target in (None, "") or (pin(target, 40) and target == beta.get("commit")))
+                return False
+        require(type(beta.get("assets")) is dict)
+        item = beta["assets"].get("linux")
+        if item is None:
+            return False
+        require(type(item) is dict)
+        if item.get("ok") is False and item.get("status") == "pending":
+            require(all(item.get(k) is None for k in ("commit", "version", "size", "sha256")))
+            return False
+        return True
+    channel = "beta" if want_beta and available() else "latest"
+    offer = beta if channel == "beta" else feed.get("linux_latest")
+    require(type(offer) is dict and offer.get("channel") == channel)
+    require(type(offer.get("core_profile")) is int and offer["core_profile"] == 243)
+    require(offer.get("release_profile") == "anthill-v1306-unified-beta")
+    require(all(offer.get(k) in (None, "", "completed", "complete", "ok", "ready", "published", "active")
+                for k in ("stage", "status")))
+    source, version = offer.get("commit"), offer.get("version")
+    require(pin(source, 40) and type(version) is str and source in version
+            and re.fullmatch(r"[A-Za-z0-9_.+-]{1,200}", version))
+    require(type(offer.get("assets")) is dict)
+    asset = offer["assets"].get("linux")
+    name = "coded-miner-beta-latest.tar.gz"
+    require(type(asset) is dict and asset.get("ok") is True and asset.get("status") == "published")
+    require(asset.get("commit") == source and asset.get("version") == version and asset.get("name") == name)
+    require(pin(asset.get("sha256"), 64) and type(asset.get("size")) is int and 0 < asset["size"] <= 128*1024**2)
+    print("|".join((channel, version, source, name, f"{repo}/download/{version}/{name}",
+                    asset["sha256"], str(asset["size"]))))
+    raise SystemExit(0)
+
 try: data=json.loads(os.environ.get("STATUS_JSON") or "{}")
 except Exception: data={}
 latest=data.get("public_latest") or {}
@@ -448,7 +513,9 @@ PYSEL
 }
 
 '''
-    text = replace_once(text, effective_anchor, effective_override + effective_anchor, "effective Beta selection")
+    text = replace_once(text, effective_anchor,
+                        'coded_m1091v51p_effective_release_line() { coded_public_select_release; }\n'
+                        + effective_anchor, "effective Beta selection")
 
     try_anchor = "# M1091V50I2_RUN_SH_STATUS_WRAPPER"
     try_override = r'''# M1091V64D_PLATFORM_EXACT_INITIAL_BETA
@@ -508,7 +575,73 @@ EOF_BETA
 }
 
 '''
-    text = replace_once(text, try_anchor, try_override + try_anchor, "initial Beta selection")
+    # Resolve the channel before the old status wrapper can clear a scoped
+    # Latest URL. Use exactly the same selector in the existing update loop.
+    linux_init = r'''
+coded_linux_archive_matches() {
+  python3 -IB - "$1" "$2" "$3" <<'PYHASH'
+import hashlib,os,sys
+path, digest, size = sys.argv[1:]
+if str(os.path.getsize(path)) != size:
+    raise SystemExit(1)
+h = hashlib.sha256()
+with open(path, "rb") as f:
+    for block in iter(lambda: f.read(1024*1024), b""):
+        h.update(block)
+raise SystemExit(0 if h.hexdigest() == digest else 1)
+PYHASH
+}
+
+if [ "$(uname -s)" = Linux ]; then
+  wants_beta=0
+  if coded_m1091v50h_beta_requested "$@"; then wants_beta=1; fi
+  for arg in "$@"; do
+    case "$arg" in --latest|-latest) wants_beta=0 ;; --beta|-beta) wants_beta=1 ;; esac
+  done
+  export CODED_BETA_REQUESTED="$wants_beta"
+  if [ "$wants_beta" = 1 ]; then export CODED_BETA=yes; else unset BETA CODED_BETA; fi
+  coded_linux_initial_offer="$(PLATFORM=linux-amd64 coded_public_select_release)" || exit 69
+  IFS='|' read -r channel version source_commit asset url archive_sha archive_size <<<"$coded_linux_initial_offer"
+  [ -n "$archive_sha" ] && [ -n "$archive_size" ] || exit 69
+  export CODED_RELEASE_CHANNEL="$channel" CODED_RELEASE_STATUS="$channel"
+  export CODED_RELEASE_VERSION="$version" RELEASE_VERSION="$version" CODED_MINER_VERSION="$version"
+  export CODED_RELEASE_COMMIT="$source_commit" GIT_COMMIT="$source_commit" CODED_MINER_COMMIT="$source_commit"
+  export CODED_RELEASE_DOWNLOAD_URL="$url" CODED_RELEASE_ASSET_NAME="$asset"
+  coded_m1091v51c_print_effective_status
+else
+'''
+    text = replace_once(text, try_anchor, effective_override + try_override + linux_init + try_anchor,
+                        "initial Beta selection")
+    end = "# M1091V50H fallback continues with original public/latest run.sh below."
+    text = replace_once(text, end, "fi\n" + end, "platform status wrapper")
+    # Never download a different release as a retry of the verified selection.
+    text = replace_once(text, 'for u in ${CODED_RELEASE_DOWNLOAD_URL:-} ${ASSET_URLS:-$ASSET_URL}; do',
+                        '''download_urls="${CODED_RELEASE_DOWNLOAD_URL:-} ${ASSET_URLS:-$ASSET_URL}"
+if [ "$PLATFORM" = linux-amd64 ]; then download_urls="$CODED_RELEASE_DOWNLOAD_URL"; fi
+for u in $download_urls; do''', "cold download target")
+    unpack = 'tar -xzf "$TAR_FILE" -C "$TMP_DIR"'
+    text = replace_once(text, unpack, '''if [ "$PLATFORM" = linux-amd64 ]; then
+  coded_linux_archive_matches "$TAR_FILE" "$archive_sha" "$archive_size" || exit 69
+  [ "$(coded_public_select_release)" = "$coded_linux_initial_offer" ] || exit 69
+fi
+''' + unpack, "cold archive binding")
+    text = replace_once(text, 'effective_line="$(coded_m1091v51p_effective_release_line || true)"',
+                        'effective_line="$(coded_m1091v51p_effective_release_line)" || continue', "update hold")
+    text = replace_once(text, 'effective_asset effective_url <<EOF_M1091V51P',
+                        'effective_asset effective_url effective_sha effective_size <<EOF_M1091V51P', "update pins")
+    text = replace_once(text, 'for u in ${effective_url:-} ${CODED_RELEASE_DOWNLOAD_URL:-} ${ASSET_URLS:-$ASSET_URL}; do',
+                        '''download_urls="${effective_url:-} ${CODED_RELEASE_DOWNLOAD_URL:-} ${ASSET_URLS:-$ASSET_URL}"
+      if [ "$PLATFORM" = linux-amd64 ]; then download_urls="$effective_url"; fi
+      for u in $download_urls; do''', "update target")
+    update = 'if ! tar -xzf "$tar_file" -C "$tmp_dir"'
+    text = replace_once(text, update, '''if [ "$PLATFORM" = linux-amd64 ]; then
+        coded_linux_archive_matches "$tar_file" "$effective_sha" "$effective_size" || continue
+        [ "$(coded_public_select_release)" = "$effective_line" ] || continue
+      fi
+      ''' + update, "update archive binding")
+    text = replace_once(text, '# Trust manifest commit over channel-status if asset resolves correctly.',
+                        'if [ "$PLATFORM" = linux-amd64 ] && [ "$new_commit" != "$effective_commit" ]; then continue; fi',
+                        "update manifest binding")
 
     latest_runtime_anchor = '''MINER_PID=$!
 echo "$MINER_PID" > "$PID_DIR/miner.pid"
@@ -607,7 +740,7 @@ coded_ui_loader 82 "Starting analytics heartbeat"'''
     return linux_v1306(text)
 
 
-def self_test() -> None:
+def self_test() -> str:
     fixture = '''#!/usr/bin/env bash
 # M1091V51P_FINAL_CHANNEL_AWARE_PUBLIC_AUTOUPDATE
 coded_m1091v53a_exec_fresh_runsh() { :; }
@@ -615,6 +748,16 @@ coded_m1091v50h_beta_requested() { :; }
 coded_m1091v50v_beta_asset_name() { :; }
 coded_m1091v50h_try_beta() { :; }
 # M1091V50I2_RUN_SH_STATUS_WRAPPER
+:
+# M1091V50H fallback continues with original public/latest run.sh below.
+for u in ${CODED_RELEASE_DOWNLOAD_URL:-} ${ASSET_URLS:-$ASSET_URL}; do :; done
+tar -xzf "$TAR_FILE" -C "$TMP_DIR"
+effective_line="$(coded_m1091v51p_effective_release_line || true)"
+read -r effective_asset effective_url <<EOF_M1091V51P
+EOF_M1091V51P
+for u in ${effective_url:-} ${CODED_RELEASE_DOWNLOAD_URL:-} ${ASSET_URLS:-$ASSET_URL}; do :; done
+if ! tar -xzf "$tar_file" -C "$tmp_dir"; then :; fi
+# Trust manifest commit over channel-status if asset resolves correctly.
 coded_ensure_public_console() { :; }
 coded_ensure_public_console
 
@@ -667,6 +810,7 @@ coded_m1091v55f_stop_child_single() {
     assert 'SELECTED_BACKEND="neon"' in out
     assert "coded_public_autoupdate_start()" in out
     print("FINAL=PASS_RUN_V5_PATCH_SELF_TEST")
+    return out
 
 
 def main() -> int:
