@@ -50,8 +50,8 @@ if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 && ( "$coded_mac_native_
     echo 'MACOS_BOOTSTRAP_QUALIFICATION_OVERRIDE=1'
     exec /bin/bash "$CODED_MAC_BOOTSTRAP_LOCAL" "$@"
   fi
-  mac_bootstrap_commit=883451a43f7ffeb47c09799a6b59621b865d173f
-  mac_bootstrap_sha=7b8613fdc5a7fb06425d4e2da05761acdbb05e01acaa6af8e0d4098c71b4995d
+  mac_bootstrap_commit=cfdfb75009f97fb481644b495a48f112249f65de
+  mac_bootstrap_sha=e177af2466c253c0b6207364aebc693c9bcc0b2d71a0cb880201930eba8ec041
   mac_bootstrap_dir="$HOME/.coded-miner/bootstrap"
   umask 077
   mkdir -p "$mac_bootstrap_dir"
@@ -287,6 +287,39 @@ if [ "${CODED_RUNTIME_POLICY_MANAGED:-0}" = "1" ] && [ -f "${CODED_V70_FILTERED_
   while IFS= read -r -d '' coded_v70_arg; do coded_v70_args+=("$coded_v70_arg"); done < "$CODED_V70_FILTERED_ARGS_FILE"
   rm -f "$CODED_V70_FILTERED_ARGS_FILE" 2>/dev/null || true
   set -- "${coded_v70_args[@]}"
+fi
+
+# Feed a concrete CPU width to the base runner so that the package sees
+# the same choice as Start Mining and the App, including automatic hybrid.
+coded_default_cpu_threads() {
+  local mode="${BACKEND:-auto}" arg cpus limit=1024 cuda=0
+  [ "${CODED_RUNTIME_POLICY_MANAGED:-0}" != 1 ] || return 0
+  [ "${THREADS:-0}" = 0 ] && [ -z "${CODED_THREADS:-}" ] || return 0
+  for arg in "$@"; do
+    case "$arg" in
+      --threads|--threads=*|-t|-t=*|-[0-9]*) return 0 ;;
+      --backend=*) mode="${arg#*=}" ;;
+      -avx2|-avx512|-auto) mode="${arg#-}" ;;
+      -cuda|--cuda) cuda=1 ;;
+      -scalar|-neon|-metal) return 0 ;;
+    esac
+  done
+  if [ "$cuda" = 1 ]; then
+    case "$mode" in avx2|avx512) mode=hybrid ;; *) return 0 ;; esac
+  fi
+  case "$mode" in
+    hybrid) limit=512 ;;
+    auto|avx2|avx512) ;;
+    *) return 0 ;;
+  esac
+  cpus="$(nproc 2>/dev/null || echo 1)"
+  [[ "$cpus" =~ ^[1-9][0-9]{0,8}$ ]] || cpus=1
+  printf '%s\n' "$((cpus > limit ? limit : cpus > 1 ? cpus - 1 : 1))"
+}
+
+if [[ "$(uname -s)" == Linux ]]; then
+  coded_auto_threads="$(coded_default_cpu_threads "$@")"
+  if [[ -n "$coded_auto_threads" ]]; then set -- "$@" --threads "$coded_auto_threads"; fi
 fi
 
 # Delegate to the last proven public runner. Its own channel-aware updater still

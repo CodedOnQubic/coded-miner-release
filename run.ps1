@@ -2,7 +2,7 @@ param(
   [string]$Wallet=$env:CODED_WALLET,
   [string]$Worker=$env:CODED_WORKER,
   [ValidateRange(0,1024)][int]$Threads=0,
-  [ValidateSet('auto','avx2','avx512','cuda','avx2+cuda','avx512+cuda')][string]$Backend='auto',
+  [ValidateSet('auto','hybrid','avx2','avx512','cuda','avx2+cuda','avx512+cuda')][string]$Backend='auto',
   [string]$Pool='pool.codedonqubic.com:7777',
   [switch]$Beta,
   [string]$QualificationPlan,
@@ -99,11 +99,11 @@ function Qualification-Timeout([int]$Maximum) {
 
 $qa=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
 if ($qa) { [Net.WebRequest]::DefaultWebProxy=$null }
-if ($ExtraArgs.Count) { throw 'Unsupported arguments. Use -Backend auto, avx2, avx512, cuda, avx2+cuda or avx512+cuda; retired -gpu/-gpu_only are removed.' }
+if ($ExtraArgs.Count) { throw 'Unsupported arguments. Use -Backend auto, hybrid, avx2, avx512, cuda, avx2+cuda or avx512+cuda; retired -gpu/-gpu_only are removed.' }
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Windows x64 required.' }
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-$commit='a143d46f50fa51239bf3ea52d4942afc4ab392d5'
-$expected='7cc43dd340d065e5c4a82310a86bc4543e677713eaeff151f78ebb90de225560'
+$commit='a734bc8277b46e97e10080cf701b04b93b4fc495'
+$expected='6e0643e45d6dab4f15cdce25cc919706a29089ca2df4e43a4fb592de0fabf49c'
 if ($qa) {
   if (!$PSCommandPath -or (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $qa.public_entrypoint_sha256 `
       -or $qa.platform_bootstrap_sha256 -cnotin @($expected,'b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17')) {
