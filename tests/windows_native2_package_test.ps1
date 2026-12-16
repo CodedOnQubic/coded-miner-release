@@ -55,7 +55,7 @@ try {
   if ($LASTEXITCODE) { throw 'Fixture archive failed' }
   $digest=Sha $archive
   $size=(Get-Item -LiteralPath $archive).Length
-  Check-Package $package $pin $version $digest $size
+  Check-Package $package $pin $version $digest $size 243
   Expect-Error { Check-Package $package $pin $version ('f'*64) $size } 'exact channel archive'
   Expect-Error { Check-Package $package $pin $version '' 0 } 'native Windows package contract'
 
@@ -63,11 +63,31 @@ try {
   Write-FixtureManifest $manifest
   Expect-Error { Check-Package $package $pin $version $digest $size } 'hash map differs'
 
+  $manifest.schema='coded.windows.ant-v1306.core244.v1'
+  $manifest.core_profile=244; $manifest.population=128; $manifest.ann_bytes=1664
+  $manifest.cuda_abi=4; $manifest.cuda_live_abi=2; $manifest.work_protocol_version=2
+  function Pack-Case {
+    Write-FixtureManifest $manifest
+    & $Tar -czf $archive -C $scratch coded-miner
+    if ($LASTEXITCODE) { throw 'Fixture archive failed' }
+    $script:digest=Sha $archive
+    $script:size=(Get-Item -LiteralPath $archive).Length
+  }
+  Pack-Case
+  Check-Package $package $pin $version $digest $size 244
+  Expect-Error { Check-Package $package $pin $version $digest $size 243 } 'native Windows package contract'
+  foreach ($field in @('population','ann_bytes','cuda_abi','cuda_live_abi','work_protocol_version')) {
+    $saved=$manifest[$field]; $manifest[$field]=0
+    Pack-Case
+    Expect-Error { Check-Package $package $pin $version $digest $size 244 } 'native Windows package contract'
+    $manifest[$field]=$saved
+  }
+  $manifest.cuda_abi=3
   $manifest.schema='coded.windows.ant-v1306.v1'
   $manifest.population=32; $manifest.ann_bytes=1088; $manifest.publication_authorized=$true
   Write-FixtureManifest $manifest
   Check-Package $package $pin $version '' 0
-  Write-Output 'WINDOWS_NATIVE2_PACKAGE_CHECKS=5/5'
+  Write-Output 'WINDOWS_NATIVE2_PACKAGE_CHECKS=12/12'
 } finally {
   $env:PATH=$oldPath
   if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
