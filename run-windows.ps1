@@ -2,7 +2,7 @@ param(
   [string]$Wallet=$env:CODED_WALLET,
   [string]$Worker=$env:CODED_WORKER,
   [ValidateRange(0,1024)][int]$Threads=0,
-  [ValidateSet('auto','avx2','avx512','cuda','avx2+cuda','avx512+cuda')][string]$Backend='auto',
+  [ValidateSet('auto','hybrid','avx2','avx512','cuda','avx2+cuda','avx512+cuda')][string]$Backend='auto',
   [string]$Pool='pool.codedonqubic.com:7777',
   [switch]$Beta,
   [string]$QualificationPlan,
@@ -105,7 +105,7 @@ if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Window
 if ($Wallet -notmatch '^[A-Z]{60}$' -or $Worker -notmatch '^[A-Za-z0-9_.-]{1,64}$') { throw 'Valid Wallet and Worker required.' }
 $Backend=$Backend.ToLowerInvariant()
 if ($Backend -eq 'cuda' -and $Threads -ne 0) { throw 'GPU-only has no CPU thread option.' }
-if ($Backend -like '*+cuda' -and $Threads -gt 512) { throw 'Hybrid CPU threads maximum is 512.' }
+if (($Backend -eq 'hybrid' -or $Backend -like '*+cuda') -and $Threads -gt 512) { throw 'Hybrid CPU threads maximum is 512.' }
 if (!$PSCommandPath) { throw 'Use the official run.ps1 entrypoint.' }
 $channel=if($Beta){'beta'}else{'latest'}
 $channelUrl='https://api.codedonqubic.com/admin/release/channel-status'
@@ -214,6 +214,50 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$Arch
   if ($ArchiveSha -and ((Sha (Join-Path $Root 'windows-final-native-certificate.json')) -cne $manifest.windows_native_certificate_sha256 `
       -or (Sha $archive) -cne $ArchiveSha)) { throw 'Native2 certificate or retained archive changed.' }
 }
+# Auto CPU + CUDA is a launcher preference. Only a concrete, supported pair
+# may reach the packaged runtime or the App's direct start.
+function Invoke-BackendProbe([string]$Detector,[string]$Option) {
+  $timeout=Qualification-Timeout 15
+  $info=New-Object Diagnostics.ProcessStartInfo
+  $info.FileName=$Detector
+  $info.Arguments=$Option
+  $info.UseShellExecute=$false
+  $info.CreateNoWindow=$true
+  $probe=New-Object Diagnostics.Process
+  $probe.StartInfo=$info
+  try {
+    if (!$probe.Start()) { throw 'Windows backend detector did not start.' }
+    if (!$probe.WaitForExit(1000*$timeout)) {
+      $probe.Kill()
+      [void]$probe.WaitForExit(2000)
+      throw 'Windows backend detector timed out.'
+    }
+    return $probe.ExitCode
+  } finally { $probe.Dispose() }
+}
+
+function Resolve-WindowsBackend([string]$Requested,[string]$Root,[string]$ArchiveSha) {
+  if ($Requested -ne 'hybrid') { return $Requested }
+  if (!$ArchiveSha) { throw 'Auto CPU + CUDA requires a verified Native2 Windows package.' }
+  $detector=Join-Path $Root 'coded-backend-detect.exe'
+  # CPU-only --auto does not check the extra AVX512 hybrid instructions.
+  $status=Invoke-BackendProbe $detector '--check-avx512-hybrid'
+  if ($status -eq 0) {
+    $selected='avx512+cuda'
+  } elseif ($status -eq 24) {
+    if ((Invoke-BackendProbe $detector '--check-avx2') -ne 0) {
+      throw 'Auto CPU + CUDA requires a supported AVX512 or AVX2 CPU.'
+    }
+    $selected='avx2+cuda'
+  } else {
+    throw "AVX512 hybrid detector failed (exit $status)."
+  }
+  if ((Invoke-BackendProbe $detector '--check-core243-cuda') -ne 0) {
+    throw 'Auto CPU + CUDA requires a compatible NVIDIA device and CUDA driver. Choose Auto CPU for CPU-only mining.'
+  }
+  return $selected
+}
+
 $requestedChannel=$channel
 $cacheParent=Join-Path $env:LOCALAPPDATA 'CODED\packages\windows'
 if ($qa) { Assert-QualificationPath $cacheParent }
@@ -337,10 +381,16 @@ do {
       throw 'Windows channel changed during verification.'
     }
   }
+  # Both paths use the same verified package, including after update exit 75.
+  $effectiveBackend=Resolve-WindowsBackend $Backend $root $archiveSha
   if ($StageOnly) {
-    $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;channel=$channel} | ConvertTo-Json -Compress
-    if ($qa) { $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;qa_plan_sha256=$QualificationPlanSha256;qualification_scope='staged_no_submit';real_public_onboarding=$false}|ConvertTo-Json -Compress }
-    Write-Output ('WINDOWS_STAGE_READY='+$ready)
+    $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;channel=$channel}
+    if ($qa) {
+      $null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
+      $ready=@{root=$root;source_commit=$entry.commit;version=$entry.version;qa_plan_sha256=$QualificationPlanSha256;qualification_scope='staged_no_submit';real_public_onboarding=$false}
+    }
+    if ($Backend -eq 'hybrid') { $ready.effective_backend=$effectiveBackend }
+    Write-Output ('WINDOWS_STAGE_READY='+($ready | ConvertTo-Json -Compress))
     exit 0
   }
   $env:CODED_WINDOWS_BOOTSTRAP_PATH=$PSCommandPath
@@ -348,7 +398,7 @@ do {
   $env:CODED_WINDOWS_REQUESTED_CHANNEL=$requestedChannel
   $env:CODED_WINDOWS_EFFECTIVE_CHANNEL=$channel
   $arguments=@('-I','-B',(Join-Path $root 'windows_runtime.py'),'--root',$root,'--wallet',$Wallet,
-    '--worker',$Worker,'--backend',$Backend,'--threads',[string]$Threads,'--pool',$Pool)
+    '--worker',$Worker,'--backend',$effectiveBackend,'--threads',[string]$Threads,'--pool',$Pool)
   if ($qa) {
     $null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
     $arguments+=@('--qualification-only','--qualification-updates','--qualification-plan',$QualificationPlan,'--qualification-plan-sha256',$QualificationPlanSha256)
