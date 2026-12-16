@@ -1,0 +1,23 @@
+[Unit]
+Description=Verify one public CODED channel package
+
+[Service]
+Type=exec
+StandardInput=socket
+StandardOutput=journal
+ExecStart=/usr/bin/python3 -I -B /opt/coded-miner/desktop-244/stage.py
+RuntimeMaxSec=480
+StateDirectory=coded-miner-desktop
+StateDirectoryMode=0755
+UMask=0022
+User=root
+Group=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

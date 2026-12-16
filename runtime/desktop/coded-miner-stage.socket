@@ -1,0 +1,14 @@
+[Unit]
+Description=Local verified CODED miner package requests
+
+[Socket]
+ListenStream=/run/coded-miner-stage.sock
+SocketUser=root
+SocketGroup=coded-miner
+SocketMode=0660
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
