@@ -102,8 +102,8 @@ if ($qa) { [Net.WebRequest]::DefaultWebProxy=$null }
 if ($ExtraArgs.Count) { throw 'Unsupported arguments. Use -Backend auto, hybrid, avx2, avx512, cuda, avx2+cuda or avx512+cuda; retired -gpu/-gpu_only are removed.' }
 if ($env:OS -ne 'Windows_NT' -or ![Environment]::Is64BitProcess) { throw 'Windows x64 required.' }
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
-$commit='c28b45d17d1104bee95ee1e7c6099457ccc081de'
-$expected='9159d4e2c13dcf46e4f12212c32972984f9be034950b4e9f1812447ec2413e6a'
+$commit='a734bc8277b46e97e10080cf701b04b93b4fc495'
+$expected='6e0643e45d6dab4f15cdce25cc919706a29089ca2df4e43a4fb592de0fabf49c'
 if ($qa) {
   if (!$PSCommandPath -or (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant() -cne $qa.public_entrypoint_sha256 `
       -or $qa.platform_bootstrap_sha256 -cnotin @($expected,'b0abe263aaa02f1d400ecf8c825d478db8ed617995105cd49de2899f1733ee17')) {

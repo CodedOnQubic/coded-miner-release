@@ -46,9 +46,11 @@ The Miner App and Start Mining use the same five choices. Choose a channel and a
 
 **Auto CPU + CUDA** requires a compatible NVIDIA GPU and driver. The EP243 Windows launcher checks the hybrid instructions in the verified Native2 package. If AVX512 is available only for CPU mining, the launcher checks AVX2 for hybrid mining. If the GPU check or the detector fails, the miner stays stopped. Choose **Auto CPU** to mine without CUDA.
 
-With **CPU threads** set to **Auto**, Start Mining and the Miner App use one fewer than the available logical CPUs for **Auto CPU**, **AVX512** and **AVX2**, limited to 1–1,024. A 32-thread host uses 31 CPU workers. If you call the Windows script directly with no thread count, the package may use all logical CPUs. Use the generated one-liner for the same setting as the app.
+With **CPU threads** set to **Auto**, the updated launchers use one fewer than the available logical CPUs on the mining host, with a minimum of one. A 32-thread host uses 31 CPU workers. The limit is 1,024 CPU threads for CPU-only mining and 512 for hybrid. A manual number selects exactly the CPU share. A hybrid EP243 package handles its CUDA workers separately. Existing saved layouts require a compatible restart. Keep your state files if the miner reports a layout mismatch.
 
-For manual CPU mining use 1–1,024 threads, subject to the host limit in the app. In hybrid mode the manual number selects **1–512 CPU threads**. The EP243 package supplies 512 additional CUDA workers. Leave the thread setting on Auto to use the package's hybrid default. The Windows package caps the default 24 CPU workers at the available CPU count. Existing saved layouts still require a compatible restart.
+**Latest** is the default. Opt into the short **Beta** test window with `--beta` on Linux, `-Beta` on Windows, the Beta setting in the app, or `"beta":"yes"` in HiveOS. The same backend and CPU settings apply to both channels. The release target is about five minutes of Beta testing before promotion, subject to successful checks. The public release status determines when the switch happens.
+
+When a platform has no active Beta, the updated client uses a compatible Latest if available. After promotion it follows Latest automatically and keeps the Beta preference for future tests. If the current epoch has no compatible package, wait for the release. Integrity failures require verification before starting.
 
 Existing scripts can also select explicit pairs. Use `-avx512 -cuda` or `-avx2 -cuda` on Linux and `-Backend avx512+cuda` or `-Backend avx2+cuda` on Windows. These choices require the specified CPU backend.
 
@@ -168,46 +170,32 @@ Use the following values:
 | Field                      | Value                                                                                                    |
 | -------------------------- | -------------------------------------------------------------------------------------------------------- |
 | Miner name                 | `coded-miner`                                                                                            |
-| Installation URL           | Copy the Latest archive URL from [Start Mining](https://codedonqubic.com/pool/onboarding) |
+| Installation URL           | Use the same available installer for both channels from [Start Mining](https://codedonqubic.com/pool/onboarding) |
 | Hash algorithm             | `----`                                                                                                   |
 | Wallet and worker template | `%WAL%-%WORKER_NAME%`                                                                                    |
 | Pool URL                   | `pool.codedonqubic.com:7777`                                                                             |
 | Pass                       | leave empty                                                                                              |
-| Extra config arguments     | `{"amountOfThreads":0}` for Auto CPU, or copy your selected configuration from Start Mining |
+| Extra config arguments | Pick one row below. |
 
-## Thread Control in HiveOS
+### Extra config for HiveOS
 
-```json
-{"amountOfThreads":32}
-```
+| Backend | Latest | Prefer Beta |
+| --- | --- | --- |
+| Auto CPU | `{}` | `{"beta":"yes"}` |
+| Auto CPU + CUDA | `{"gpu":"yes"}` | `{"beta":"yes","gpu":"yes"}` |
+| AVX512 | `{"backend":"avx512"}` | `{"beta":"yes","backend":"avx512"}` |
+| AVX2 | `{"backend":"avx2"}` | `{"beta":"yes","backend":"avx2"}` |
+| CUDA only | `{"gpu":"yes","cpu":"no"}` | `{"beta":"yes","gpu":"yes","cpu":"no"}` |
 
-| Value | Behavior                             |
-| ----- | ------------------------------------ |
-| `0`   | Auto detect: all CPU threads minus 1, minimum one |
-| `4`   | Use 4 threads                        |
-| `16`  | Use 16 threads                       |
-| `32`  | Use 32 threads                       |
+For automatic CPU threads, omit `amountOfThreads` or use `0`. The updated Hive installer uses all available logical CPUs minus one, with a minimum of one. Older installers may still use a fixed count. Verify the CPU workers in the startup log. Omit CPU options entirely for CUDA only.
 
-## Backend Control in HiveOS
-
-```json
-{"backend":"avx2","amountOfThreads":16}
-```
+For 15 CPU threads plus CUDA with Beta enabled, use the following configuration.
 
 ```json
-{"backend":"avx512","amountOfThreads":16}
+{"beta":"yes","gpu":"yes","amountOfThreads":15}
 ```
 
-```json
-{"backend":"cuda"}
-```
-
-| Value    | Behavior                            |
-| -------- | ----------------------------------- |
-| Omit `backend` | Auto CPU: AVX512 → AVX2                         |
-| `avx512`       | Force AVX512 if supported                       |
-| `avx2`         | Force AVX2 if supported                         |
-| `cuda`         | CUDA only. Omit `amountOfThreads` for this mode. |
+A Flight Sheet already using `{"beta":"yes","gpu":"yes"}` needs no extra thread field. Keep its wallet and worker template. Only use a verified installer for a fresh installation.
 
 ---
 

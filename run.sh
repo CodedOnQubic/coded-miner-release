@@ -289,6 +289,39 @@ if [ "${CODED_RUNTIME_POLICY_MANAGED:-0}" = "1" ] && [ -f "${CODED_V70_FILTERED_
   set -- "${coded_v70_args[@]}"
 fi
 
+# Feed a concrete CPU width to the base runner so that the package sees
+# the same choice as Start Mining and the App, including automatic hybrid.
+coded_default_cpu_threads() {
+  local mode="${BACKEND:-auto}" arg cpus limit=1024 cuda=0
+  [ "${CODED_RUNTIME_POLICY_MANAGED:-0}" != 1 ] || return 0
+  [ "${THREADS:-0}" = 0 ] && [ -z "${CODED_THREADS:-}" ] || return 0
+  for arg in "$@"; do
+    case "$arg" in
+      --threads|--threads=*|-t|-t=*|-[0-9]*) return 0 ;;
+      --backend=*) mode="${arg#*=}" ;;
+      -avx2|-avx512|-auto) mode="${arg#-}" ;;
+      -cuda|--cuda) cuda=1 ;;
+      -scalar|-neon|-metal) return 0 ;;
+    esac
+  done
+  if [ "$cuda" = 1 ]; then
+    case "$mode" in avx2|avx512) mode=hybrid ;; *) return 0 ;; esac
+  fi
+  case "$mode" in
+    hybrid) limit=512 ;;
+    auto|avx2|avx512) ;;
+    *) return 0 ;;
+  esac
+  cpus="$(nproc 2>/dev/null || echo 1)"
+  [[ "$cpus" =~ ^[1-9][0-9]{0,8}$ ]] || cpus=1
+  printf '%s\n' "$((cpus > limit ? limit : cpus > 1 ? cpus - 1 : 1))"
+}
+
+if [[ "$(uname -s)" == Linux ]]; then
+  coded_auto_threads="$(coded_default_cpu_threads "$@")"
+  if [[ -n "$coded_auto_threads" ]]; then set -- "$@" --threads "$coded_auto_threads"; fi
+fi
+
 # Delegate to the last proven public runner. Its own channel-aware updater still
 # returns to main/run.sh, so every real lifecycle restart resolves policy again.
 coded_v70_base="${TMPDIR:-/tmp}/coded-public-runner-${CODED_PUBLIC_RUNNER_BASE_COMMIT}.sh"
