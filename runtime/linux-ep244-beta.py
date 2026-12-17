@@ -34,7 +34,7 @@ def require(ok, reason):
 
 def parse(argv):
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument('--beta', '-beta', action='store_true', required=True)
+    parser.add_argument('--beta', '-beta', action='store_true', required=False)
     cpu = parser.add_mutually_exclusive_group()
     cpu.add_argument('-avx2', '--avx2', dest='cpu', action='store_const', const='avx2')
     cpu.add_argument('-avx512', '--avx512', dest='cpu', action='store_const', const='avx512')
@@ -43,6 +43,9 @@ def parse(argv):
     parser.add_argument('--backend', choices=['hybrid'])
     parser.add_argument('--threads', type=int)
     args = parser.parse_args(argv)
+    inherited = next((os.environ[name] for name in ('CODED_BETA_REQUESTED','CODED_BETA','BETA')
+                      if os.environ.get(name)), '')
+    require(args.beta or inherited in ('1','yes','true','beta'), 'explicit Beta selection required')
     require(not (args.backend and (args.cpu or args.cuda or args.auto)) and
             not (args.auto and args.cuda), 'conflicting backend options')
     args.backend = args.backend or ('hybrid' if args.cpu and args.cuda else
@@ -202,7 +205,7 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
     log = logs / (run_id + '.log')
     stop = state/'bank-stop-v1.json'
     previous = (stop.stat().st_ino, stop.stat().st_ctime_ns) if stop.exists() else None
-    with tempfile.TemporaryDirectory(prefix='.activate-', dir=state) as tmp:
+    with tempfile.TemporaryDirectory(prefix='.activate-', dir=state.parent) as tmp:
         temp = Path(tmp)
         runtime = ['/usr/bin/python3', '-B', str(root/'linux_v1306_runtime.py'), '--root', str(root),
                    '--state', str(state), '--activation-out', str(temp/'activation')]
@@ -300,7 +303,8 @@ def main():
     os.umask(0o077)
     home = Path(os.environ['HOME'])
     require(home.is_absolute(), 'absolute home required')
-    public = private(private(home/'.coded-miner')/'public')
+    override = os.environ.get('CODED_BASE_DIR')
+    public = private(Path(override)) if override else private(private(home/'.coded-miner')/'public')
     base = private(public/worker)
     stopping = []
     for sig in STOP_SIGNALS:
