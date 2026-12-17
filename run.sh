@@ -8,6 +8,48 @@
 
 set -Eeuo pipefail
 
+# Only the explicit generation-bound Linux App contract enters this path.
+# Unsupported, missing or stale receivers must never fall back to another channel.
+if [[ "$(uname -s)" == Linux ]]; then
+  for option in "$@"; do
+    case "$option" in
+      --stage-only|--probe-no-submit|--expect-archive-sha256|--expect-archive-sha256=*)
+        exec /usr/bin/python3 -I -B -c '
+from pathlib import Path
+import hashlib, os, stat, sys
+root = Path("/opt/coded-miner/desktop-244")
+def check(value):
+    if not value:
+        raise SystemExit(75)
+check(os.geteuid() != 0 and root.resolve(strict=True) == root)
+for parent in (root, *root.parents):
+    s = parent.lstat()
+    check(stat.S_ISDIR(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022)
+expected = {
+    "core241_build_authority.py": "653d6d3b25f3e61e7c13900ef4c6117df47b797798b009b8dd2ad48a5efc2f73",
+    "core242_future_build_authority.py": "712bd205ea6d9f7fc08a7c44a30989a542f42ccd1dcf85365a4422cfa4e80d6f",
+    "core242_prebuild_authority.py": "d90fdc6c3deecc9d5020e444e94581d692fb3cdd4e3d67465355a4cb2abb19d7",
+    "core242_public_package.py": "58d94e78023bbd29d1064ba7986178c4b32187873cabb62187f4b8d667cadd78",
+    "core244_future_build_authority.py": "ac42e1101fa2a2ea94b25145f2570e201a4b2e717bfaf020021f09b6d3a6b506",
+    "core244_public_package.py": "8971e57c356a1bf57f8c9f0271ab17946561bcf58d5b85c754e1a1f1b1650bc8",
+    "linux_artifact_contract.py": "244bfff1dc8d0c5a1bbf901a8cc3d76569a5b146c7dfaf070ef3e85e47216426",
+    "owner.py": "e85cc4e6d848ce1e17644840739612f846604a200c59681055efa4d335982e5a",
+    "readers.json": "1887bba9e5bdd108b4763042b8f93324e5cae4addc39ff1f7a30197246123fcb",
+    "stage.py": "8c588b27931a90ff0cf113cc2eca123f5b0c16e0446a2d4e036492853b0d8da6"
+}
+check({f.name for f in root.iterdir()} == set(expected) | {"SHA256SUMS", "coded-miner-stage.socket", "coded-miner-stage@.service"})
+for name, digest in expected.items():
+    p = root / name
+    s = p.lstat()
+    check(stat.S_ISREG(s.st_mode) and not s.st_mode & 0o022 and s.st_uid == 0 and s.st_nlink == 1)
+    check(hashlib.sha256(p.read_bytes()).hexdigest() == digest)
+os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", "-B", str(root/"owner.py"), *sys.argv[1:]])
+' "$@"
+        ;;
+    esac
+  done
+fi
+
 # coded.public.onboarding.v1: explicit CUDA, exclusive CPU selection, no
 # argument-order-dependent mode. Validate before downloads or policy lookups.
 coded_cpu_request=""
