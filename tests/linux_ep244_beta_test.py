@@ -1,5 +1,7 @@
 """Contract checks for the protected Linux Beta launcher."""
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -104,6 +106,25 @@ class TestLinuxBeta(unittest.TestCase):
                     beta.provision_machine_identity(Path(tmp), None, machine_id)
             command.assert_not_called()
             self.assertEqual(machine_id.read_text(), 'bad-existing-id')
+
+    def test_setup_logs_warnings_quietly_and_reports_failure(self):
+        allocate = tempfile.NamedTemporaryFile
+        for code in (0, 7):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as tmp:
+                out, err = io.StringIO(), io.StringIO()
+                command = ['/bin/sh', '-c', f'echo example-warning >&2; exit {code}']
+                with patch.object(beta.tempfile, 'NamedTemporaryFile',
+                                  side_effect=lambda **kw: allocate(dir=tmp, **kw)):
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                        if code:
+                            with self.assertRaisesRegex(ValueError, 'full log'):
+                                beta.setup_commands('fixture', [command])
+                        else:
+                            beta.setup_commands('fixture', [command])
+                report, = Path(tmp).iterdir()
+                self.assertIn('example-warning', report.read_text())
+                self.assertNotIn('example-warning', out.getvalue())
+                self.assertEqual('example-warning' in err.getvalue(), bool(code))
 
     def test_exact_backend_arguments(self):
         with patch.object(beta.os, 'sched_getaffinity', return_value=range(16), create=True):
