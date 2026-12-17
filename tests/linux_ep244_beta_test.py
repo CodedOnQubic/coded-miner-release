@@ -69,6 +69,42 @@ class TestLinuxBeta(unittest.TestCase):
             beta.require_machine_identity(machine_id)
             self.assertEqual(machine_id.read_text(), '0123456789abcdef'*2 + '\n')
 
+    def test_provision_does_not_change_valid_existing_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            machine_id = Path(tmp)/'machine-id'
+            machine_id.write_text('0123456789abcdef'*2 + '\n')
+            with patch.object(beta.subprocess, 'run') as command:
+                beta.provision_machine_identity(Path(tmp), None, machine_id)
+            command.assert_not_called()
+            self.assertEqual(machine_id.read_text(), '0123456789abcdef'*2 + '\n')
+
+    def test_provision_refuses_existing_miner_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            state = home/'.coded-miner/public/cl1/ant-v3'
+            state.mkdir(parents=True)
+            head = state/'public-runtime-identity-v1.json'
+            head.write_text('existing-state')
+            machine_id = home/'machine-id'
+            machine_id.write_text('')
+            with patch.object(beta, 'private', side_effect=lambda path: path):
+                with patch.object(beta.subprocess, 'run') as command:
+                    with self.assertRaisesRegex(ValueError, 'existing miner state'):
+                        beta.provision_machine_identity(home, None, machine_id)
+            command.assert_not_called()
+            self.assertEqual(head.read_text(), 'existing-state')
+            self.assertEqual(machine_id.read_text(), '')
+
+    def test_provision_does_not_replace_malformed_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            machine_id = Path(tmp)/'machine-id'
+            machine_id.write_text('bad-existing-id')
+            with patch.object(beta.subprocess, 'run') as command:
+                with self.assertRaisesRegex(ValueError, 'operator review'):
+                    beta.provision_machine_identity(Path(tmp), None, machine_id)
+            command.assert_not_called()
+            self.assertEqual(machine_id.read_text(), 'bad-existing-id')
+
     def test_exact_backend_arguments(self):
         with patch.object(beta.os, 'sched_getaffinity', return_value=range(16), create=True):
             args = beta.parse(['--beta','-avx512'])
