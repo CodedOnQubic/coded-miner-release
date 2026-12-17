@@ -75,6 +75,31 @@ fi
 # EP244 Linux Beta uses the protected package installer before activation.
 # Do not route an explicit Beta request through legacy Latest extraction.
 if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$coded_mac_native_beta" == 1 ]]; then
+  coded_provision=0
+  for coded_arg in "$@"; do
+    [[ "$coded_arg" != --provision ]] || coded_provision=1
+  done
+  if [[ "$coded_provision" == 1 ]]; then
+    if [[ "$EUID" != 0 ]]; then
+      echo 'ERROR: run Linux Beta provisioning as root.' >&2
+      exit 69
+    fi
+    if [[ ! -x /usr/bin/curl || ! -x /usr/bin/python3 || ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
+      if [[ ! -x /usr/bin/apt-get ]]; then
+        echo 'ERROR: automatic dependency setup requires Ubuntu or Debian with apt-get.' >&2
+        exit 69
+      fi
+      coded_setup_log="$(mktemp /tmp/coded-linux-setup.XXXXXX)"
+      printf '%s\n' 'CODED setup: installing Linux dependencies…' >&2
+      if ! { /usr/bin/apt-get update &&
+        DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y --no-install-recommends curl ca-certificates python3; } >"$coded_setup_log" 2>&1; then
+        tail -n 25 "$coded_setup_log" >&2
+        printf 'CODED setup failed. Full log: %s\n' "$coded_setup_log" >&2
+        exit 69
+      fi
+      printf 'CODED setup: Linux dependencies ready. Log: %s\n' "$coded_setup_log" >&2
+    fi
+  fi
   if [[ ! -x /usr/bin/curl || ! -x /usr/bin/python3 ]]; then
     echo 'ERROR: Linux Beta needs /usr/bin/curl and /usr/bin/python3.' >&2
     exit 69
@@ -83,7 +108,7 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$coded_mac_native_be
   trap 'unlink "$coded_linux_helper"' EXIT
   /usr/bin/curl --disable --proto '=https' --fail --silent --show-error \
     --connect-timeout 5 --max-time 25 --max-filesize 65536 \
-    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/c57b646d6ebe3d3da296073a4e122bd973b9ab53/runtime/linux-ep244-beta.py' \
+    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/29f0f81c9559b659e179eb5fd18e3aedf893c058/runtime/linux-ep244-beta.py' \
     -o "$coded_linux_helper"
   exec /usr/bin/python3 -I -B -c '
 import hashlib
@@ -92,7 +117,7 @@ import sys
 path = Path(sys.argv.pop(1))
 raw = path.read_bytes()
 path.unlink()
-if hashlib.sha256(raw).hexdigest() != "fd4e458b63bd8325d30f2fe7a0a66f8acd99c658ce11baea98370087ea12c646":
+if hashlib.sha256(raw).hexdigest() != "fa2f65e387bc8dc682adc39dffa2cbb90ce0f1839a8df6cf5a31071d9d72fd31":
     raise SystemExit("ERROR: Linux Beta bootstrap checksum mismatch")
 exec(compile(raw, "linux-ep244-beta.py", "exec"), {"__name__": "__main__"})
 ' "$coded_linux_helper" "$@"

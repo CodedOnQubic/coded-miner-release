@@ -42,6 +42,7 @@ def parse(argv):
     parser.add_argument('-cuda', '--cuda', action='store_true')
     parser.add_argument('--backend', choices=['hybrid'])
     parser.add_argument('--threads', type=int)
+    parser.add_argument('--provision', action='store_true')
     args = parser.parse_args(argv)
     inherited = next((os.environ[name] for name in ('CODED_BETA_REQUESTED','CODED_BETA','BETA')
                       if os.environ.get(name)), '')
@@ -292,6 +293,87 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
             return None
 
 
+def require_machine_identity(path=Path('/etc/machine-id')):
+    """Check the same input format as the R02 native namespace derivation."""
+    try:
+        machine = path.read_text().strip()
+    except (OSError, UnicodeError) as error:
+        raise ValueError('Linux machine ID is unreadable: check /etc/machine-id on this host') from error
+    require(re.fullmatch(r'[0-9a-f]{32}', machine),
+            'Linux machine ID is missing or invalid: /etc/machine-id must contain 32 lowercase hex digits. '
+            'Keep the machine ID previously used by any existing miner state.')
+
+
+
+def empty_miner_state(base):
+    """Allow identity provisioning only before any default CLI state is bound."""
+    if not os.path.lexists(base):
+        return True
+    private(base)
+    for worker in base.iterdir():
+        if worker.is_symlink() or not worker.is_dir():
+            return False
+        state = worker / 'ant-v3'
+        if not os.path.lexists(state):
+            continue
+        if state.is_symlink() or not state.is_dir():
+            return False
+        for member in state.iterdir():
+            info = member.lstat()
+            if (member.name != '.runtime-mode.lock' or not stat.S_ISREG(info.st_mode)
+                    or info.st_uid != 0 or info.st_size != 0):
+                return False
+        # The prior holder might have locked an empty state while enrolling.
+        lock = state / '.runtime-mode.lock'
+        if lock.exists():
+            with singleton(lock):
+                if any(member.name != lock.name for member in state.iterdir()):
+                    return False
+    return True
+
+
+
+def setup_commands(label, commands):
+    """Keep package-manager diagnostics available without filling the terminal."""
+    print('CODED setup: ' + label + '…', flush=True)
+    env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+    with tempfile.NamedTemporaryFile(prefix='coded-linux-setup-', suffix='.log', delete=False) as report:
+        try:
+            for command in commands:
+                subprocess.run(command, check=True, env=env, stdout=report, stderr=subprocess.STDOUT)
+        except (OSError, subprocess.SubprocessError) as error:
+            report.flush()
+            with open(report.name, 'rb') as recent:
+                recent.seek(max(0, os.fstat(recent.fileno()).st_size - 12288))
+                print(recent.read().decode(errors='replace'), file=sys.stderr, end='')
+            raise ValueError(f'{label} failed; full log: {report.name}') from error
+    print(f'CODED setup: {label} complete. Log: {report.name}', flush=True)
+
+
+def provision_machine_identity(home, override, path=Path('/etc/machine-id')):
+    try:
+        require_machine_identity(path)
+    except ValueError:
+        pass
+    else:
+        return
+    require(not override, 'cannot provision a machine ID for a custom CODED_BASE_DIR')
+    require(not path.is_symlink(), 'cannot provision an indirect /etc/machine-id')
+    present = path.read_text().strip() if path.exists() else ''
+    require(present in ('', 'uninitialized'), 'existing invalid Linux machine ID needs operator review')
+    require(empty_miner_state(home/'.coded-miner/public'), 'existing miner state requires its original machine ID')
+    setup = Path('/usr/bin/systemd-machine-id-setup')
+    if not setup.is_file():
+        apt = Path('/usr/bin/apt-get')
+        require(apt.is_file(), 'automatic machine ID setup requires Ubuntu or Debian with apt-get')
+        setup_commands('installing machine-ID tools', [
+            [str(apt), 'update'],
+            [str(apt), 'install', '-y', '--no-install-recommends', 'systemd'],
+        ])
+    require(setup.is_file(), 'systemd-machine-id-setup unavailable')
+    setup_commands('initializing machine ID', [[str(setup)]])
+    require_machine_identity(path)
+
 def main():
     args = parse(sys.argv[1:])
     require(sys.platform == 'linux' and os.uname().machine == 'x86_64' and os.geteuid() == 0
@@ -304,6 +386,10 @@ def main():
     home = Path(os.environ['HOME'])
     require(home.is_absolute(), 'absolute home required')
     override = os.environ.get('CODED_BASE_DIR')
+    if args.provision:
+        with singleton(private(Path('/run'))/'coded-machine-id-provision.lock'):
+            provision_machine_identity(home, override)
+    require_machine_identity()
     public = private(Path(override)) if override else private(private(home/'.coded-miner')/'public')
     base = private(public/worker)
     stopping = []
