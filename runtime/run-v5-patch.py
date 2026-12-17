@@ -435,6 +435,12 @@ ready_words={"completed","complete","ok","ready","published","active"}
 ready=(want_beta and version and re.fullmatch(r"[0-9a-f]{40}",commit) and not is_disabled
        and (not status or status in ready_words) and (not stage or stage in ready_words)
        and platform_asset_ok(beta))
+if platform=="linux-amd64" and ((want_beta and not is_disabled and str(beta.get("core_profile"))=="243")
+                                 or (not ready and data.get("linux_latest") is not None)):
+    # This updater swaps a historical install before the parent restarts.
+    # Preserve the running miner; a Native2 handoff belongs to the protected entry.
+    print("native2-hold")
+    raise SystemExit(0)
 if ready:
     asset=asset_name("beta")
     print("|".join(("beta",version,commit,asset,f"{repo}/download/{version}/{asset}")))
@@ -449,6 +455,10 @@ PYSEL
 
 '''
     text = replace_once(text, effective_anchor, effective_override + effective_anchor, "effective Beta selection")
+    update_poll = '''      effective_line="$(coded_m1091v51p_effective_release_line || true)"
+'''
+    text = replace_once(text, update_poll, update_poll + '''      [ "$effective_line" != "native2-hold" ] || continue
+''', "hold Native2 before legacy download or swap")
 
     try_anchor = "# M1091V50I2_RUN_SH_STATUS_WRAPPER"
     try_override = r'''# M1091V64D_PLATFORM_EXACT_INITIAL_BETA
@@ -484,9 +494,16 @@ for key in keys:
 ready_words={"completed","complete","ok","ready","published","active"}
 ready=(version and re.fullmatch(r"[0-9a-f]{40}",commit) and not is_disabled and asset_ok
        and (not status or status in ready_words) and (not stage or stage in ready_words))
+if system=="linux" and not is_disabled and str(beta.get("core_profile"))=="243":
+    print("native2-hold")
+    raise SystemExit(0)
 if ready: print(version+"|"+commit)
 PYBOOT
 )"
+  if [ "$beta_line" = "native2-hold" ]; then
+    echo 'ERROR: EP243 Linux Beta requires the protected public bootstrap.' >&2
+    exit 69
+  fi
   [ -n "$beta_line" ] || return 1
   IFS='|' read -r beta_version beta_commit <<EOF_BETA
 $beta_line
@@ -623,6 +640,7 @@ coded_m1091v51p_platform_asset_name() { :; }
 coded_m1091v51p_effective_release_line() { :; }
 coded_m1091v51p_kill_current_public_children() { :; }
 coded_public_autoupdate_start() { :; }
+      effective_line="$(coded_m1091v51p_effective_release_line || true)"
 MINER_PID=$!
 echo "$MINER_PID" > "$PID_DIR/miner.pid"
 
