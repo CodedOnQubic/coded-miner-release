@@ -89,8 +89,15 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$coded_mac_native_be
         echo 'ERROR: automatic dependency setup requires Ubuntu or Debian with apt-get.' >&2
         exit 69
       fi
-      /usr/bin/apt-get update
-      DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y --no-install-recommends curl ca-certificates python3
+      coded_setup_log="$(mktemp /tmp/coded-linux-setup.XXXXXX)"
+      printf '%s\n' 'CODED setup: installing Linux dependencies…' >&2
+      if ! { /usr/bin/apt-get update &&
+        DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y --no-install-recommends curl ca-certificates python3; } >"$coded_setup_log" 2>&1; then
+        tail -n 25 "$coded_setup_log" >&2
+        printf 'CODED setup failed. Full log: %s\n' "$coded_setup_log" >&2
+        exit 69
+      fi
+      printf 'CODED setup: Linux dependencies ready. Log: %s\n' "$coded_setup_log" >&2
     fi
   fi
   if [[ ! -x /usr/bin/curl || ! -x /usr/bin/python3 ]]; then
@@ -101,7 +108,7 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$coded_mac_native_be
   trap 'unlink "$coded_linux_helper"' EXIT
   /usr/bin/curl --disable --proto '=https' --fail --silent --show-error \
     --connect-timeout 5 --max-time 25 --max-filesize 65536 \
-    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/63174db21f7cc5ebce3ca9e3feec0eaa1b710784/runtime/linux-ep244-beta.py' \
+    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/29f0f81c9559b659e179eb5fd18e3aedf893c058/runtime/linux-ep244-beta.py' \
     -o "$coded_linux_helper"
   exec /usr/bin/python3 -I -B -c '
 import hashlib
@@ -110,7 +117,7 @@ import sys
 path = Path(sys.argv.pop(1))
 raw = path.read_bytes()
 path.unlink()
-if hashlib.sha256(raw).hexdigest() != "a8df8de2756e5c54b4f6ddb92fc337d62a23e1a27391a157c36e10ba7c":
+if hashlib.sha256(raw).hexdigest() != "fa2f65e387bc8dc682adc39dffa2cbb90ce0f1839a8df6cf5a31071d9d72fd31":
     raise SystemExit("ERROR: Linux Beta bootstrap checksum mismatch")
 exec(compile(raw, "linux-ep244-beta.py", "exec"), {"__name__": "__main__"})
 ' "$coded_linux_helper" "$@"
