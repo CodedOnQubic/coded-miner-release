@@ -332,6 +332,24 @@ def empty_miner_state(base):
     return True
 
 
+
+def setup_commands(label, commands):
+    """Keep package-manager diagnostics available without filling the terminal."""
+    print('CODED setup: ' + label + '…', flush=True)
+    env = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
+    with tempfile.NamedTemporaryFile(prefix='coded-linux-setup-', suffix='.log', delete=False) as report:
+        try:
+            for command in commands:
+                subprocess.run(command, check=True, env=env, stdout=report, stderr=subprocess.STDOUT)
+        except (OSError, subprocess.SubprocessError) as error:
+            report.flush()
+            with open(report.name, 'rb') as recent:
+                recent.seek(max(0, os.fstat(recent.fileno()).st_size - 12288))
+                print(recent.read().decode(errors='replace'), file=sys.stderr, end='')
+            raise ValueError(f'{label} failed; full log: {report.name}') from error
+    print(f'CODED setup: {label} complete. Log: {report.name}', flush=True)
+
+
 def provision_machine_identity(home, override, path=Path('/etc/machine-id')):
     try:
         require_machine_identity(path)
@@ -348,12 +366,12 @@ def provision_machine_identity(home, override, path=Path('/etc/machine-id')):
     if not setup.is_file():
         apt = Path('/usr/bin/apt-get')
         require(apt.is_file(), 'automatic machine ID setup requires Ubuntu or Debian with apt-get')
-        environment = dict(os.environ, DEBIAN_FRONTEND='noninteractive')
-        subprocess.run([str(apt), 'update'], check=True, env=environment)
-        subprocess.run([str(apt), 'install', '-y', '--no-install-recommends', 'systemd'],
-                       check=True, env=environment)
+        setup_commands('installing machine-ID tools', [
+            [str(apt), 'update'],
+            [str(apt), 'install', '-y', '--no-install-recommends', 'systemd'],
+        ])
     require(setup.is_file(), 'systemd-machine-id-setup unavailable')
-    subprocess.run([str(setup)], check=True)
+    setup_commands('initializing machine ID', [[str(setup)]])
     require_machine_identity(path)
 
 def main():
