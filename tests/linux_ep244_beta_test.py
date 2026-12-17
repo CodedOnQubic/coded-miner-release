@@ -53,6 +53,22 @@ class Reader:
 
 
 class TestLinuxBeta(unittest.TestCase):
+    def test_machine_identity_preflight_preserves_host_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            machine_id = Path(tmp)/'machine-id'
+            with self.assertRaisesRegex(ValueError, 'machine ID is unreadable'):
+                beta.require_machine_identity(machine_id)
+            self.assertFalse(machine_id.exists())
+            for value in ('', 'uninitialized\n', 'A'*32, 'f'*31, 'f'*33):
+                with self.subTest(value=value):
+                    machine_id.write_text(value)
+                    with self.assertRaisesRegex(ValueError, 'machine ID is missing or invalid'):
+                        beta.require_machine_identity(machine_id)
+                    self.assertEqual(machine_id.read_text(), value)
+            machine_id.write_text('0123456789abcdef'*2 + '\n')
+            beta.require_machine_identity(machine_id)
+            self.assertEqual(machine_id.read_text(), '0123456789abcdef'*2 + '\n')
+
     def test_exact_backend_arguments(self):
         with patch.object(beta.os, 'sched_getaffinity', return_value=range(16), create=True):
             args = beta.parse(['--beta','-avx512'])

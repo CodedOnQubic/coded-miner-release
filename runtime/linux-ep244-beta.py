@@ -292,6 +292,17 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
             return None
 
 
+def require_machine_identity(path=Path('/etc/machine-id')):
+    """Check the same input format as the R02 native namespace derivation."""
+    try:
+        machine = path.read_text().strip()
+    except (OSError, UnicodeError) as error:
+        raise ValueError('Linux machine ID is unreadable: check /etc/machine-id on this host') from error
+    require(re.fullmatch(r'[0-9a-f]{32}', machine),
+            'Linux machine ID is missing or invalid: /etc/machine-id must contain 32 lowercase hex digits. '
+            'Keep the machine ID previously used by any existing miner state.')
+
+
 def main():
     args = parse(sys.argv[1:])
     require(sys.platform == 'linux' and os.uname().machine == 'x86_64' and os.geteuid() == 0
@@ -300,6 +311,7 @@ def main():
     worker = os.environ.get('WORKER', '')
     require(re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', worker) and worker not in ('.','..'),
             'valid worker name required')
+    require_machine_identity()
     os.umask(0o077)
     home = Path(os.environ['HOME'])
     require(home.is_absolute(), 'absolute home required')
