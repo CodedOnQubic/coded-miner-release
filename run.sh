@@ -72,6 +72,31 @@ if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 && ( "$coded_mac_native_
   exec /bin/bash "$mac_bootstrap" "$@"
 fi
 
+# EP244 Linux Beta uses the protected package installer before activation.
+# Do not route an explicit Beta request through legacy Latest extraction.
+if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$coded_mac_native_beta" == 1 ]]; then
+  if [[ ! -x /usr/bin/curl || ! -x /usr/bin/python3 ]]; then
+    echo 'ERROR: Linux Beta needs /usr/bin/curl and /usr/bin/python3.' >&2
+    exit 69
+  fi
+  coded_linux_helper="$(mktemp)"
+  trap 'unlink "$coded_linux_helper"' EXIT
+  /usr/bin/curl --disable --proto '=https' --fail --silent --show-error \
+    --connect-timeout 5 --max-time 25 --max-filesize 65536 \
+    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/c57b646d6ebe3d3da296073a4e122bd973b9ab53/runtime/linux-ep244-beta.py' \
+    -o "$coded_linux_helper"
+  exec /usr/bin/python3 -I -B -c '
+import hashlib
+from pathlib import Path
+import sys
+path = Path(sys.argv.pop(1))
+raw = path.read_bytes()
+path.unlink()
+if hashlib.sha256(raw).hexdigest() != "fd4e458b63bd8325d30f2fe7a0a66f8acd99c658ce11baea98370087ea12c646":
+    raise SystemExit("ERROR: Linux Beta bootstrap checksum mismatch")
+exec(compile(raw, "linux-ep244-beta.py", "exec"), {"__name__": "__main__"})
+' "$coded_linux_helper" "$@"
+fi
 CODED_PUBLIC_RUNNER_BASE_COMMIT="5e898b60779ea163b07bb44dd7a3e1186b414f8b"
 CODED_PUBLIC_RUNNER_BASE_URL="https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/${CODED_PUBLIC_RUNNER_BASE_COMMIT}/run.sh"
 CODED_RUNTIME_POLICY_SCHEMA="coded.runtime.policy.v1"
