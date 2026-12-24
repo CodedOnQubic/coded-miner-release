@@ -116,6 +116,8 @@ Threads are automatic by default. Add `--threads 8` to use eight CPU threads.
 
 # 🐧 Linux
 
+The x86-64 installer requires a root-owned installation. Use a root shell for the commands below. The launcher checks the selected channel every 60 seconds. A running Beta installation follows a confirmed global promotion to Latest even when both channels use the same archive. The new channel takes effect after a verified clean stop.
+
 * Open a terminal
 * Paste the one-liner
 * Set your own Qubic Wallet and worker name

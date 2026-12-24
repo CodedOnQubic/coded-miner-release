@@ -72,18 +72,17 @@ if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 && ( "$coded_mac_native_
   exec /bin/bash "$mac_bootstrap" "$@"
 fi
 
-# EP245 Linux Beta uses the protected package installer before activation.
-# Do not route an explicit Beta request through legacy Latest extraction.
-if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 && "$coded_mac_native_beta" == 1 ]]; then
+# Both EP245 Linux channels require a verified package and a matching origin.
+if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
   if [[ ! -x /usr/bin/curl || ! -x /usr/bin/python3 ]]; then
-    echo 'ERROR: Linux Beta needs /usr/bin/curl and /usr/bin/python3.' >&2
+    echo 'ERROR: Linux needs /usr/bin/curl and /usr/bin/python3.' >&2
     exit 69
   fi
   coded_linux_helper="$(mktemp)"
   trap 'unlink "$coded_linux_helper"' EXIT
   /usr/bin/curl --disable --proto '=https' --fail --silent --show-error \
     --connect-timeout 5 --max-time 25 --max-filesize 65536 \
-    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/fd2c88ca3b8079f3559117bbbcb91d85f1580752/runtime/linux-ep245-beta.py' \
+    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/6d8a94450fd6ef158727fac17712d3d165ce0404/runtime/linux-ep245-beta.py' \
     -o "$coded_linux_helper"
   exec /usr/bin/python3 -I -B -c '
 import hashlib
@@ -92,8 +91,8 @@ import sys
 path = Path(sys.argv.pop(1))
 raw = path.read_bytes()
 path.unlink()
-if hashlib.sha256(raw).hexdigest() != "f6beae4568ba69216b10578d935aad1d4e1afa2898f5e94698c7f8f5cf54e29d":
-    raise SystemExit("ERROR: Linux Beta bootstrap checksum mismatch")
+if hashlib.sha256(raw).hexdigest() != "ece2e9ce47f015a28babd131cd094a511123d5fe40b255f7c0fb1a125d8d281b":
+    raise SystemExit("ERROR: Linux bootstrap checksum mismatch")
 exec(compile(raw, "linux-ep245-beta.py", "exec"), {"__name__": "__main__"})
 ' "$coded_linux_helper" "$@"
 fi
