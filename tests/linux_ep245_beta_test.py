@@ -111,6 +111,59 @@ class TestLinuxBeta(unittest.TestCase):
                 beta.stage(reader, store, reader.offer)
             self.assertEqual(list(store.iterdir()),[previous.parent])
 
+    def test_channel_priority(self):
+        with patch.object(beta.os, 'sched_getaffinity', return_value=range(16), create=True), \
+                patch.dict(beta.os.environ, {}, clear=True):
+            self.assertEqual(beta.parse([]).channel, 'latest')
+            self.assertEqual(beta.parse(['-beta']).channel, 'beta')
+            beta.os.environ['CODED_BETA'] = 'yes'
+            self.assertEqual(beta.parse([]).channel, 'beta')
+            self.assertEqual(beta.parse(['--latest']).channel, 'latest')
+
+    def test_channel_promoted_without_new_archive(self):
+        reader = Reader()
+        before = reader.offer
+        after = dict(before, channel='latest')
+        real_status = dict(beta=None, linux_latest=after, beta_disabled=dict(
+            disabled=True, commit=before['source_commit'], beta_version='test', public_version='test',
+            reason='native2_global_beta_promoted_to_latest'))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Path(tmp)
+            first = beta.stage(reader, store, before)
+            with patch.object(reader, '_status', return_value=real_status), \
+                    patch.object(reader, 'channel_offer', side_effect=lambda doc, ch: doc[
+                        'linux_latest' if ch == 'latest' else ch]):
+                self.assertEqual(beta.select(reader, 'beta', before), after)
+                self.assertEqual(beta.select(reader, 'beta'), after)
+                self.assertEqual(beta.select(reader, 'latest'), after)
+                for key, wrong in [('disabled', 1), ('disabled', False), ('commit', 'c'*40),
+                                   ('beta_version', 'x'), ('public_version', 'x'), ('reason', 'withdrawn')]:
+                    bad = dict(real_status, beta_disabled=dict(real_status['beta_disabled'], **{key:wrong}))
+                    with self.subTest(key=key), patch.object(reader, '_status', return_value=bad), \
+                            self.assertRaises(ValueError):
+                        beta.select(reader, 'beta', before)
+                for bad in [dict(before, channel='latest'), dict(before, archive_sha256='0'*64),
+                            dict(before, archive_size=13), dict(before, source_commit='0'*40)]:
+                    with self.assertRaises(ValueError):
+                        beta.select(reader, 'beta', bad)
+                for bad in [{}, dict(real_status, beta_disabled=None), dict(real_status, beta_disabled=True)]:
+                    with patch.object(reader, '_status', return_value=bad), self.assertRaises(ValueError):
+                        beta.select(reader, 'beta', before)
+            reader.offer = after
+            second = beta.stage(reader, store, after)
+            self.assertNotEqual(first, second)
+            self.assertEqual(beta.stage(reader, store, after), second)
+            self.assertEqual([x[0] for x in reader.downloads], ['beta', 'latest'])
+            self.assertTrue(first.exists())
+
+    def test_unqualified_latest_never_selects_beta(self):
+        reader = Reader()
+        reader._status = lambda: dict(beta=reader.offer)
+        with patch.object(reader, 'channel_offer', side_effect=ValueError('not public')) as select:
+            with self.assertRaises(ValueError):
+                beta.select(reader, 'latest')
+            select.assert_called_once_with(reader._status(), 'latest')
+
 
 if __name__ == '__main__':
     unittest.main()

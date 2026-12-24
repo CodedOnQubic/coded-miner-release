@@ -1,4 +1,4 @@
-"""Protected EP245 Linux Beta CLI and updater for a root-owned installation."""
+"""Protected EP245 Linux CLI and updater for a root-owned installation."""
 import argparse
 import contextlib
 import fcntl
@@ -25,7 +25,7 @@ READER_URL = 'https://github.com/CodedOnQubic/coded-miner-release/releases/downl
 READER_SHA = 'c91692bf089a3fb9d345f1981c7959cfd5a4c45e8cdddc1145247e88484af74e'
 READER_SIZE = 28769130
 READERS = frozenset((
-    'core241_build_authority', 'core242_future_build_authority', 'core242_prebuild_authority',
+    'ant_v3_owner', 'core241_build_authority', 'core242_future_build_authority', 'core242_prebuild_authority',
     'core242_public_package', 'core243_public_package', 'core244_public_package',
     'core245_public_package', 'core245_future_build_authority', 'ep245_geometry',
     'linux_artifact_contract', 'official_build_guard',
@@ -43,7 +43,9 @@ def require(ok, reason):
 
 def parse(argv):
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument('--beta', '-beta', action='store_true', required=False)
+    channel = parser.add_mutually_exclusive_group()
+    channel.add_argument('--beta', '-beta', action='store_true')
+    channel.add_argument('--latest', '-latest', action='store_true')
     cpu = parser.add_mutually_exclusive_group()
     cpu.add_argument('-avx2', '--avx2', dest='cpu', action='store_const', const='avx2')
     cpu.add_argument('-avx512', '--avx512', dest='cpu', action='store_const', const='avx512')
@@ -54,7 +56,8 @@ def parse(argv):
     args = parser.parse_args(argv)
     inherited = next((os.environ[name] for name in ('CODED_BETA_REQUESTED','CODED_BETA','BETA')
                       if os.environ.get(name)), '')
-    require(args.beta or inherited in ('1','yes','true','beta'), 'explicit Beta selection required')
+    opted_in = args.beta or (not args.latest and inherited in ('1','yes','true','beta'))
+    args.channel = 'beta' if opted_in else 'latest'
     require(not (args.backend and (args.cpu or args.cuda or args.auto)) and
             not (args.auto and args.cuda), 'conflicting backend options')
     args.backend = args.backend or ('hybrid' if args.cpu and args.cuda else
@@ -109,6 +112,8 @@ def readers(directory):
     sys.path.insert(0, str(directory))
     import core245_public_package as reader
     require(Path(reader.__file__).parent == directory, 'unexpected installer reader')
+    import ant_v3_owner
+    require(Path(ant_v3_owner.__file__).parent == directory, 'unexpected nonce reader')
     return reader
 
 
@@ -138,10 +143,58 @@ def singleton(path):
         os.close(fd)
 
 
+def select(reader, requested, current=None):
+    """Follow a global promotion only on the publisher's matching tombstone."""
+    require(requested in ('beta', 'latest'), 'unknown channel')
+    status = reader._status()
+    if requested == 'latest' or status.get('beta') is not None:
+        return reader.channel_offer(status, requested)
+    disabled = status.get('beta_disabled')
+    require('beta' in status and type(disabled) is dict and disabled.get('disabled') is True
+            and disabled.get('reason') == 'native2_global_beta_promoted_to_latest',
+            'no confirmed global promotion')
+    latest = reader.channel_offer(status, 'latest')
+    require(disabled.get('commit') == latest['source_commit']
+            and disabled.get('beta_version') == disabled.get('public_version') == latest['version'],
+            'different promotion identity')
+    if current is not None:
+        require(current.get('channel') == 'beta' and dict(current, channel='latest') == latest,
+                'different archive at promotion')
+    return latest
+
+
+def retained_history(state, namespace):
+    """Bind old reservations without consuming them or granting a recovery."""
+    from ant_v3_owner import _bounded_names, _directory, _recoverable_nonce_intent, _regular
+    root, identity = _directory(state/'protocol-nonce-owner-v1')
+    require(not os.path.lexists(state/'layout-transition.pending.json'), 'layout change pending')
+    pins = {}
+
+    def read(path):
+        data, key = _regular(path)
+        pins[path.name] = (key, hashlib.sha256(data).digest())
+        return data
+
+    names = _bounded_names(root)
+    for name in sorted(names):
+        if re.fullmatch(r'[0-9a-f]{64}\.intent\.json', name):
+            _, before, _ = _recoverable_nonce_intent(root, name, int(namespace), read)
+            require(before['domain']['epoch'] < 245, 'current or future reservation pending')
+        else:
+            require(name in ('.allocator.lock', 'inventory.json', 'enrollment.json')
+                    or re.fullmatch(r'[0-9a-f]{64}\.json', name), 'unknown or pending reservation file')
+    require(identity == _directory(root)[1] and set(names) == set(_bounded_names(root)),
+            'nonce owner changed')
+    return identity, pins
+
+
 def stage(reader, store, offer):
-    destination = store / ('beta-' + offer['archive_sha256'])
+    channel = offer['channel']
+    require(channel in ('beta', 'latest') and re.fullmatch('[a-f0-9]{64}', offer['archive_sha256']),
+            'invalid install key')
+    destination = store / (channel + '-' + offer['archive_sha256'])
     if not os.path.lexists(destination):
-        download = reader.verified_download('beta', offer['source_commit'], offer['version'],
+        download = reader.verified_download(channel, offer['source_commit'], offer['version'],
                                             offer['archive_sha256'], offer['archive_size'])
         with tempfile.TemporaryDirectory(prefix='.incoming-', dir=store) as tmp:
             candidate = Path(tmp)/'new'
@@ -162,7 +215,7 @@ def verify(reader, root, offer):
     origin = reader.decode(reader.read(root.parent / reader.ORIGIN))
     require(installed.verify() and all(origin.get(key) == value for key, value in offer.items()),
             'different protected install offer')
-    require(reader.channel_offer(reader._status(), 'beta') == offer, 'published offer changed')
+    require(reader.channel_offer(reader._status(), offer['channel']) == offer, 'published offer changed')
     return root
 
 
@@ -193,11 +246,7 @@ def stopped(state, namespace, log, previous):
                       (scope/'checkpoint.json', 'checkpointSha256')]:
         require(path.resolve(strict=True) == path and hashlib.sha256(path.read_bytes()).hexdigest() == doc[key],
                 'changed progress')
-    nonce = state/'protocol-nonce-owner-v1'
-    require(nonce.resolve(strict=True) == nonce and nonce.is_dir()
-            and not os.path.lexists(state/'layout-transition.pending.json')
-            and not any(p.name.endswith('.intent.json') or '.json.tmp-' in p.name
-                        for p in (state/'protocol-nonce-owner-v1').iterdir()), 'recovery pending')
+    retained_history(state, namespace)
     return 'bank'
 
 
@@ -227,7 +276,7 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
                CODED_PLATFORM='linux-amd64', CODED_ARCHITECTURE='x86_64',
                CODED_BACKEND_PLATFORM='linux-amd64', CODED_RUN_ID=run_id,
                CODED_PUBLIC_THREADS_EXPLICIT='1', CODED_PUBLIC_CPU_REQUEST=args.cpu or 'auto',
-               CODED_RELEASE_CHANNEL='beta', CODED_SOURCE_COMMIT=offer['source_commit'],
+               CODED_RELEASE_CHANNEL=offer['channel'], CODED_SOURCE_COMMIT=offer['source_commit'],
                CODED_RELEASE_VERSION=offer['version'], CODED_ARCHIVE_SHA256=offer['archive_sha256'],
                CODED_ANALYTICS='YES', CODED_ANALYTICS_ENABLED='1',
                CODED_ANALYTICS2_REQUIRE_PROCESS_OWNER='YES',
@@ -249,7 +298,7 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
             data = json.loads((temp/'prepared').read_bytes())
             values = data['values']
             require(data['handoff'] is None and values['CODED_SOURCE_COMMIT'] == offer['source_commit']
-                    and values['CODED_RELEASE_CHANNEL'] == 'beta' and values['CODED_ANT_V3_LIVE_SUBMIT'] == '1',
+                    and values['CODED_RELEASE_CHANNEL'] == offer['channel'] and values['CODED_ANT_V3_LIVE_SUBMIT'] == '1',
                     'different or unqualified runtime activation')
             exe = Path(values['MINER_EXE'])
             require(exe.parent == root and exe.is_file() and not exe.is_symlink(),
@@ -296,14 +345,13 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
                         if not sent_stop and time.monotonic() >= next_poll:
                             next_poll = time.monotonic() + POLL_SECONDS
                             try:
-                                fresh = reader.channel_offer(reader._status(), 'beta')
+                                fresh = select(reader, offer['channel'], offer)
                                 if fresh != offer:
                                     next_root = stage(reader, store, fresh)
-                                    nonce = state/'protocol-nonce-owner-v1'
-                                    if nonce.is_dir() and not any(nonce.glob('*.intent.json')):
-                                        pending = (next_root, fresh)
+                                    history = retained_history(state, namespace)
+                                    pending = (next_root, fresh, history)
                             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
-                                print('CODED Beta update held: ' + str(error), file=sys.stderr, flush=True)
+                                print('CODED update held: ' + str(error), file=sys.stderr, flush=True)
                         time.sleep(.2)
                 finally:
                     if native.poll() is None:
@@ -318,14 +366,17 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
             result = stopped(state, namespace, log, previous)
             if pending and not stopping:
                 require(result == 'bank', 'automatic update requires a complete native bank stop')
-                return pending
+                next_root, fresh, history = pending
+                require(retained_history(state, namespace) == history, 'prior reservation changed')
+                verify(reader, next_root, fresh)
+                return next_root, fresh
             return None
 
 
 def main():
     args = parse(sys.argv[1:])
     require(sys.platform == 'linux' and os.uname().machine == 'x86_64' and os.geteuid() == 0
-            and sys.flags.isolated, 'EP245 Linux Beta requires a root-owned x86-64 install')
+            and sys.flags.isolated, 'EP245 Linux requires a root-owned x86-64 install')
     require(re.fullmatch(r'[A-Z]{60}', os.environ.get('WALLET', '')), 'Qubic wallet required')
     worker = os.environ.get('WORKER', '')
     require(re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', worker) and worker not in ('.','..'),
@@ -343,10 +394,10 @@ def main():
     with singleton(base/'.ep244-launch.lock'), tempfile.TemporaryDirectory(prefix='.ep245-readers-', dir=base) as tmp:
         reader = readers(Path(tmp))
         state, logs, store = (private(base/name) for name in ('ant-v3','logs','verified-beta'))
-        current = reader.channel_offer(reader._status(), 'beta')
+        current = select(reader, args.channel)
         root = stage(reader, store, current)
         while not stopping:
-            print(f'CODED Linux Beta {current["source_commit"]} | {args.backend} | {worker}', flush=True)
+            print(f'CODED Linux {current["channel"]} {current["source_commit"]} | {args.backend} | {worker}', flush=True)
             selected = launch(reader, root, args, current, state, logs, stopping, store)
             if selected is None:
                 break
@@ -357,5 +408,5 @@ if __name__ == '__main__':
     try:
         main()
     except Exception as error:
-        print('CODED Linux Beta held: ' + str(error), file=sys.stderr)
+        print('CODED Linux held: ' + str(error), file=sys.stderr)
         raise SystemExit(75)
