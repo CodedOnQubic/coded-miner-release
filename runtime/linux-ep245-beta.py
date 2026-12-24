@@ -219,6 +219,37 @@ def verify(reader, root, offer):
     return root
 
 
+def unused_install(state):
+    """Only a newly enrolled, unopened state may follow an identical archive after COLD_STOP."""
+    from ant_v3_owner import _bounded_names, _directory, _regular
+    state, owner = _directory(state)
+    nonce = 'protocol-nonce-owner-v1'
+    required = {'.runtime-mode.lock', 'public-runtime-identity-v1.json', nonce}
+    files = _bounded_names(state)
+    if not required <= files <= required | {'runtime-layout-v1.json', 'hybrid-authority.lock'}:
+        return None
+    root, allocator = _directory(state/nonce)
+    allowed = {'.allocator.lock', 'enrollment.json', 'inventory.json'}
+    if _bounded_names(root) != allowed:
+        return None
+    pins = {}
+    for folder, names in ((state, files - {nonce}), (root, allowed)):
+        for name in sorted(names):
+            data, ident = _regular(folder/name, empty=name in ('.runtime-mode.lock', '.allocator.lock'))
+            pins[name] = (ident, hashlib.sha256(data).digest())
+    require(_bounded_names(state) == files and _bounded_names(root) == allowed
+            and _directory(state)[1] == owner and _directory(root)[1] == allocator, 'enrollment changed')
+    return owner, allocator, pins
+
+
+def update_stop(result, state, opening, offer, fresh):
+    if result == 'bank':
+        return
+    require(result == 'cold' and opening is not None and offer['channel'] == 'beta'
+            and fresh == dict(offer, channel='latest') and unused_install(state) == opening,
+            'automatic update requires a complete native bank stop')
+
+
 def stopped(state, namespace, log, previous):
     with log.open('rb') as stream:
         stream.seek(max(0, log.stat().st_size - 65536))
@@ -315,6 +346,7 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
                                CODED_MINER_BINARY=str(exe))
             cmd = [str(exe), '--pool', POOL, '--worker', worker, '--wallet', wallet,
                    '--threads', values['THREADS']]
+            opening = unused_install(state)
             with log.open('xb') as raw:
                 native = subprocess.Popen(native_command(values, cmd), cwd=root, env=runtime_env, stdin=subprocess.DEVNULL,
                                           stdout=raw, stderr=subprocess.STDOUT, pass_fds=(fd,),
@@ -365,8 +397,8 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
             require(sent_stop and native.returncode == 0, 'unconfirmed native shutdown; previous state retained')
             result = stopped(state, namespace, log, previous)
             if pending and not stopping:
-                require(result == 'bank', 'automatic update requires a complete native bank stop')
                 next_root, fresh, history = pending
+                update_stop(result, state, opening, offer, fresh)
                 require(retained_history(state, namespace) == history, 'prior reservation changed')
                 verify(reader, next_root, fresh)
                 return next_root, fresh

@@ -111,6 +111,49 @@ class TestLinuxBeta(unittest.TestCase):
                 beta.stage(reader, store, reader.offer)
             self.assertEqual(list(store.iterdir()),[previous.parent])
 
+    def test_only_untouched_cold_install_can_follow_identical_archive(self):
+        old = Reader().offer
+        new = dict(old, channel='latest')
+        with patch.object(beta, 'unused_install', return_value='same') as inspect:
+            beta.update_stop('cold', 'state', 'same', old, new)
+            inspect.assert_called_once_with('state')
+            for result, opening, target in (
+                ('cold', None, new), ('cold', 'changed', new), ('partial', 'same', new),
+                ('cold', 'same', old), ('cold', 'same', dict(new, archive_sha256='e'*64)),
+                ('cold', 'same', dict(new, source_commit='e'*40)),
+                ('cold', 'same', dict(new, version='different')),
+            ):
+                with self.assertRaises(ValueError):
+                    beta.update_stop(result, 'state', opening, old, target)
+            beta.update_stop('bank', 'state', None, old, new)
+
+    def test_unopened_inventory_rejects_extra_files(self):
+        from types import SimpleNamespace
+        def regular(path, empty=False):
+            return path.read_bytes(), path.stat().st_ino
+        def directory(path):
+            return path, path.stat().st_ino
+        owner = SimpleNamespace(_regular=regular, _directory=directory,
+                                _bounded_names=lambda p: {f.name for f in p.iterdir()})
+        with tempfile.TemporaryDirectory() as tmp, patch.dict('sys.modules', ant_v3_owner=owner):
+            state = Path(tmp)
+            root = state/'protocol-nonce-owner-v1'
+            root.mkdir()
+            for name in ('.runtime-mode.lock','public-runtime-identity-v1.json'):
+                (state/name).write_bytes(b'test')
+            for name in ('.allocator.lock','enrollment.json','inventory.json'):
+                (root/name).write_bytes(b'test')
+            initial = beta.unused_install(state)
+            self.assertIsNotNone(initial)
+            for path in (root/('a'*64+'.intent.json'), root/('a'*64+'.json'),
+                         state/'ant-v3-work-scopes-v1', state/'bank-stop-v1.json',
+                         state/'ant-v3-active-submit-v1.json', state/'unknown'):
+                path.touch()
+                self.assertIsNone(beta.unused_install(state))
+                path.unlink()
+            (root/'enrollment.json').write_bytes(b'changed')
+            self.assertNotEqual(initial, beta.unused_install(state))
+
     def test_channel_priority(self):
         with patch.object(beta.os, 'sched_getaffinity', return_value=range(16), create=True), \
                 patch.dict(beta.os.environ, {}, clear=True):
