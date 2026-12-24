@@ -82,7 +82,7 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
   trap 'unlink "$coded_linux_helper"' EXIT
   /usr/bin/curl --disable --proto '=https' --fail --silent --show-error \
     --connect-timeout 5 --max-time 25 --max-filesize 65536 \
-    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/6d8a94450fd6ef158727fac17712d3d165ce0404/runtime/linux-ep245-beta.py' \
+    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/96191b96c3aa01a6702d4f5f0fe994ad353844e2/runtime/linux-ep245-beta.py' \
     -o "$coded_linux_helper"
   exec /usr/bin/python3 -I -B -c '
 import hashlib
@@ -91,7 +91,7 @@ import sys
 path = Path(sys.argv.pop(1))
 raw = path.read_bytes()
 path.unlink()
-if hashlib.sha256(raw).hexdigest() != "ece2e9ce47f015a28babd131cd094a511123d5fe40b255f7c0fb1a125d8d281b":
+if hashlib.sha256(raw).hexdigest() != "d3427f4b58a70985a067a8133bb6ac9d772593e5016c0ec8d722cf8fcff3c565":
     raise SystemExit("ERROR: Linux bootstrap checksum mismatch")
 exec(compile(raw, "linux-ep245-beta.py", "exec"), {"__name__": "__main__"})
 ' "$coded_linux_helper" "$@"
