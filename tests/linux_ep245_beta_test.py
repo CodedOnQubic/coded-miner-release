@@ -143,14 +143,30 @@ class TestLinuxBeta(unittest.TestCase):
                 (state/name).write_bytes(b'test')
             for name in ('.allocator.lock','enrollment.json','inventory.json'):
                 (root/name).write_bytes(b'test')
+            report = dict(originals=[], provisionalDomains={}, localAdmissionBlockers=[], modeRoots=[str(state)])
+            (root/'inventory.json').write_text(json.dumps(dict(inventoryReport=report)))
+            layout = 'runtime-layout-v1.json'
+            (state/layout).write_bytes(b'solo')
+            digest = beta.hashlib.sha256(b'solo').hexdigest()
+            key = beta.hashlib.sha256((json.dumps({layout: [None, digest]}, indent=2) + '\n').encode()).hexdigest()
+            folder = state/'layout-transitions'/key
+            folder.mkdir(parents=True)
+            receipt = dict(schema='coded.ant-v3.layout-transition.v1', id=key,
+                           files={layout: dict(before=None, after=digest)})
+            (folder/'completed.json').write_text(json.dumps(receipt, sort_keys=True)+'\n')
+            (folder/(layout+'.after')).write_bytes(b'solo')
             initial = beta.unused_install(state)
             self.assertIsNotNone(initial)
             for path in (root/('a'*64+'.intent.json'), root/('a'*64+'.json'),
+                         folder/'runtime-layout-v1.json.before', folder.parent/'second',
                          state/'ant-v3-work-scopes-v1', state/'bank-stop-v1.json',
                          state/'ant-v3-active-submit-v1.json', state/'unknown'):
                 path.touch()
                 self.assertIsNone(beta.unused_install(state))
                 path.unlink()
+            (folder/(layout+'.after')).write_bytes(b'other')
+            self.assertIsNone(beta.unused_install(state))
+            (folder/(layout+'.after')).write_bytes(b'solo')
             (root/'enrollment.json').write_bytes(b'changed')
             self.assertNotEqual(initial, beta.unused_install(state))
 

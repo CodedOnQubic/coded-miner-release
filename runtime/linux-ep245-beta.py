@@ -224,22 +224,48 @@ def unused_install(state):
     from ant_v3_owner import _bounded_names, _directory, _regular
     state, owner = _directory(state)
     nonce = 'protocol-nonce-owner-v1'
-    required = {'.runtime-mode.lock', 'public-runtime-identity-v1.json', nonce}
+    layout = 'runtime-layout-v1.json'
+    transitions = 'layout-transitions'
+    required = {'.runtime-mode.lock', 'public-runtime-identity-v1.json', nonce, layout, transitions}
     files = _bounded_names(state)
-    if not required <= files <= required | {'runtime-layout-v1.json', 'hybrid-authority.lock'}:
+    if not required <= files <= required | {'hybrid-authority.lock'}:
         return None
     root, allocator = _directory(state/nonce)
     allowed = {'.allocator.lock', 'enrollment.json', 'inventory.json'}
     if _bounded_names(root) != allowed:
         return None
+    report = json.loads(_regular(root/'inventory.json')[0]).get('inventoryReport', {})
+    if (report.get('originals') != [] or report.get('provisionalDomains') != {}
+            or report.get('localAdmissionBlockers') != [] or report.get('modeRoots') != [str(state)]):
+        return None
+    originals = files & {layout, 'hybrid-authority.lock'}
+    snapshots = {name: _regular(state/name)[0] for name in originals}
+    hashes = {name: hashlib.sha256(raw).hexdigest() for name, raw in snapshots.items()}
+    mapping = {name: [None, digest] for name, digest in hashes.items()}
+    key = hashlib.sha256((json.dumps(mapping, sort_keys=True, indent=2) + '\n').encode()).hexdigest()
+    tree, tid = _directory(state/transitions)
+    if _bounded_names(tree) != {key}:
+        return None
+    archive, aid = _directory(tree/key)
+    saved = {'completed.json', *(name+'.after' for name in originals)}
+    if _bounded_names(archive) != saved:
+        return None
+    receipt = dict(schema='coded.ant-v3.layout-transition.v1', id=key,
+                   files={name: dict(before=None, after=digest) for name, digest in hashes.items()})
+    if _regular(archive/'completed.json')[0] != (json.dumps(receipt, sort_keys=True) + '\n').encode():
+        return None
+    if any(_regular(archive/(name+'.after'))[0] != content for name, content in snapshots.items()):
+        return None
     pins = {}
-    for folder, names in ((state, files - {nonce}), (root, allowed)):
+    for folder, names in ((state, files - {nonce, transitions}), (root, allowed), (archive, saved)):
         for name in sorted(names):
             data, ident = _regular(folder/name, empty=name in ('.runtime-mode.lock', '.allocator.lock'))
             pins[name] = (ident, hashlib.sha256(data).digest())
     require(_bounded_names(state) == files and _bounded_names(root) == allowed
             and _directory(state)[1] == owner and _directory(root)[1] == allocator, 'enrollment changed')
-    return owner, allocator, pins
+    require(_bounded_names(tree) == {key} and _bounded_names(archive) == saved
+            and _directory(tree)[1] == tid and _directory(archive)[1] == aid, 'initial layout changed')
+    return owner, allocator, tid, aid, pins
 
 
 def update_stop(result, state, opening, offer, fresh):
