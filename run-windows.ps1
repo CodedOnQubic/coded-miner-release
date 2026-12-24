@@ -188,7 +188,19 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$Arch
   $p244=$manifest.schema -ceq 'coded.windows.ant-v1306.core244.v1' `
       -and $manifest.core_profile -eq 244 -and $manifest.population -eq 128 -and $manifest.ann_bytes -eq 1664 `
       -and $manifest.cuda_abi -eq 4 -and $manifest.cuda_live_abi -eq 2 -and $manifest.work_protocol_version -eq 2
-  $native=($p243 -or $p244) -and $manifest.core_profile -eq $OfferProfile `
+  $p245=$manifest.schema -ceq 'coded.windows.ant-v1306.core245.v1'
+  if ($p245) {
+    $expectedFields=@{core_profile=245; population=128; ann_bytes=1664; work_protocol_version=2
+      cuda_abi=5; cuda_live_abi=3; cuda_threads=64; cuda_default_workers=128; hybrid_cpu_attempts=4
+      advance_threshold=3504; window_width=8760}
+    foreach ($field in $expectedFields.Keys) {
+      $value=$manifest.$field
+      if (($value -isnot [int] -and $value -isnot [long]) -or $value -ne $expectedFields[$field]) {
+        throw 'Qualified native Windows package contract missing.'
+      }
+    }
+  }
+  $native=($p243 -or $p244 -or $p245) -and $manifest.core_profile -eq $OfferProfile `
       -and $manifest.release_intent -ceq 'native2_finalized' -and $manifest.channel_activation -ceq 'qualified_beta_only' `
       -and $manifest.native_validation_state -ceq 'PASS_OFFLINE_CALCULATION_PARITY' `
       -and $manifest.preparation_only -is [bool] -and !$manifest.preparation_only `
@@ -242,10 +254,10 @@ do {
     $channel='latest'
   }
   $entry=if($channel -eq 'beta'){$metadata.beta}else{$latest}
-  if ($entry.core_profile -in @(243,244) -and $entry.core_profile -isnot [int] -and $entry.core_profile -isnot [long]) {
+  if ($entry.core_profile -in @(243,244,245) -and $entry.core_profile -isnot [int] -and $entry.core_profile -isnot [long]) {
     throw 'Expected an integer Windows profile.'
   }
-  $useScopedOffer=!$qa -and (($channel -eq 'latest' -and $scopedLatest) -or $entry.core_profile -in @(243,244))
+  $useScopedOffer=!$qa -and (($channel -eq 'latest' -and $scopedLatest) -or $entry.core_profile -in @(243,244,245))
   if ($qa) {
     $assetReady=$entry.assets.windows.materialized -is [bool] -and $entry.assets.windows.materialized -eq $true -and $entry.assets.windows.ok -ne $true
     $contractReady=$entry.qualification_contract -ceq 'coded.windows.staged-onboarding.v1' `
@@ -271,7 +283,7 @@ do {
   if ($qa -and (!$qa.packages.ContainsKey($entry.version) -or $qa.packages[$entry.version].source_commit -cne $entry.commit)) { throw 'QA channel requested an unreviewed package.' }
   if ($useScopedOffer) {
     $asset=$entry.assets.windows
-    if ($entry.channel -cne $channel -or $entry.core_profile -notin @(243,244) `
+    if ($entry.channel -cne $channel -or $entry.core_profile -notin @(243,244,245) `
         -or $entry.release_profile -cne 'anthill-v1306-unified-beta' -or $asset.ok -isnot [bool] -or !$asset.ok `
         -or $asset.status -cne 'published' -or $asset.name -cne $alias -or $asset.commit -cne $entry.commit `
         -or $asset.version -cne $entry.version -or $asset.sha256 -cnotmatch '^[0-9a-f]{64}$' `
@@ -279,7 +291,7 @@ do {
         -or $asset.size -lt 1 -or $asset.size -gt 134217728) { throw 'Invalid Windows archive binding.' }
     $archiveSha=$asset.sha256
     $archiveSize=[long]$asset.size
-  } elseif ($qa -and $entry.core_profile -in @(243,244)) {
+  } elseif ($qa -and $entry.core_profile -in @(243,244,245)) {
     $asset=$entry.assets.windows
     if ($channel -cne 'beta' -or $entry.release_profile -cne 'anthill-v1306-unified-beta' `
         -or $asset.sha256 -cne $qa.packages[$entry.version].archive_sha256 `
