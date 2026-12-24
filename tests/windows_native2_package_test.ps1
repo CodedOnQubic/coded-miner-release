@@ -89,12 +89,33 @@ try {
     Expect-Error { Check-Package $package $pin $version $digest $size 244 } 'native Windows package contract'
     $manifest[$field]=$saved
   }
+  $manifest.schema='coded.windows.ant-v1306.core245.v1'
+  $manifest.core_profile=245
+  $manifest.cuda_abi=5; $manifest.cuda_live_abi=3
+  $manifest.cuda_threads=64; $manifest.cuda_default_workers=128; $manifest.hybrid_cpu_attempts=4
+  $manifest.advance_threshold=3504; $manifest.window_width=8760
+  Pack-Case
+  Check-Package $package $pin $version $digest $size 245
+  Expect-Error { Check-Package $package $pin $version $digest $size 244 } 'native Windows package contract'
+  foreach ($field in @('core_profile','population','ann_bytes','cuda_abi','cuda_live_abi','work_protocol_version',
+      'cuda_threads','cuda_default_workers','hybrid_cpu_attempts','advance_threshold','window_width')) {
+    $saved=$manifest[$field]
+    foreach ($wrong in @(0,[string]$saved)) {
+      $manifest[$field]=$wrong
+      Pack-Case
+      Expect-Error { Check-Package $package $pin $version $digest $size 245 } 'native Windows package contract'
+    }
+    $manifest[$field]=$saved
+  }
+  $manifest.schema='coded.windows.ant-v1306.core244.v1'
+  Pack-Case
+  Expect-Error { Check-Package $package $pin $version $digest $size 245 } 'native Windows package contract'
   $manifest.cuda_abi=3
   $manifest.schema='coded.windows.ant-v1306.v1'
   $manifest.population=32; $manifest.ann_bytes=1088; $manifest.publication_authorized=$true
   Write-FixtureManifest $manifest
   Check-Package $package $pin $version '' 0
-  Write-Output 'WINDOWS_NATIVE2_PACKAGE_CHECKS=12/12'
+  Write-Output 'WINDOWS_NATIVE2_PACKAGE_CHECKS=37/37'
 } finally {
   $env:PATH=$oldPath
   if (Test-Path -LiteralPath $scratch) { Remove-Item -LiteralPath $scratch -Recurse -Force }
