@@ -236,6 +236,44 @@ function Check-Package([string]$Root,[string]$Pin,[string]$Version,[string]$Arch
   if ($ArchiveSha -and ((Sha (Join-Path $Root 'windows-final-native-certificate.json')) -cne $manifest.windows_native_certificate_sha256 `
       -or (Sha $archive) -cne $ArchiveSha)) { throw 'Native2 certificate or retained archive changed.' }
 }
+function Assert-WindowsRestart($Expected,$Channel,$Entry,[string]$ArchiveSha) {
+  if ($null -eq $Expected) { return }
+  if ($Entry.core_profile -ne 245 -or $Channel -cnotin @('beta','latest') -or
+      $ArchiveSha -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Windows restart target invalid.' }
+  $fields=@($Channel,$Entry.commit,$Entry.version,$ArchiveSha) -join [char]10
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try {
+    $pin=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($fields))).Replace('-','').ToLowerInvariant()
+    if ($Expected -cne $pin) { throw 'Windows restart target changed since handoff.' }
+  } finally { $sha.Dispose() }
+}
+
+function Read-WindowsRestart($Stream) {
+  $bytes=New-Object byte[] 64
+  $Stream.Position=0
+  if ($Stream.Read($bytes,0,64) -ne 64) { throw 'Incomplete Windows handoff.' }
+  $pin=[Text.Encoding]::ASCII.GetString($bytes)
+  if ($pin -cnotmatch '\A[0-9a-f]{64}\z') { throw 'Missing verified Windows handoff.' }
+  return $pin
+}
+
+function Resolve-WindowsChannel($Requested,$Disabled,$Latest,$ActiveBeta) {
+  if ($Requested -ceq 'latest' -or $null -eq $Disabled) { return $Requested }
+  if ($Disabled.disabled -isnot [bool]) { throw 'Invalid Beta disable status.' }
+  if (!$Disabled.disabled) { return $Requested }
+  if ($Disabled.commit -cnotmatch '\A[0-9a-f]{40}\z' -or $Disabled.commit -cne $Latest.commit) {
+    throw 'Disabled Beta has no identical promoted Latest.'
+  }
+  if ($Latest.core_profile -eq 245 -and ($null -ne $ActiveBeta -or
+      $Disabled.reason -cne 'native2_global_beta_promoted_to_latest' -or
+      $Disabled.beta_version -cne $Latest.version -or $Disabled.public_version -cne $Latest.version)) {
+    throw 'Windows EP245 requires an identical global Beta promotion.'
+  }
+  return 'latest'
+}
+
+$bootstrapSha=Sha $PSCommandPath
+$restartPin=$null
 $requestedChannel=$channel
 $cacheParent=Join-Path $env:LOCALAPPDATA 'CODED\packages\windows'
 if ($qa) { Assert-QualificationPath $cacheParent }
@@ -246,13 +284,7 @@ do {
   $metadata=Read-Json $channelUrl
   $scopedLatest=!$qa -and $null -ne $metadata.windows_latest
   $latest=if($scopedLatest){$metadata.windows_latest}else{$metadata.public_latest}
-  if ($Beta -and $metadata.beta_disabled.disabled -eq $true) {
-    if ($metadata.beta_disabled.commit -notmatch '^[0-9a-f]{40}$' `
-        -or $metadata.beta_disabled.commit -ne $latest.commit) {
-      throw 'Disabled Beta has no identical promoted Latest.'
-    }
-    $channel='latest'
-  }
+  $channel=Resolve-WindowsChannel $requestedChannel $metadata.beta_disabled $latest $metadata.beta
   $entry=if($channel -eq 'beta'){$metadata.beta}else{$latest}
   if ($entry.core_profile -in @(243,244,245) -and $entry.core_profile -isnot [int] -and $entry.core_profile -isnot [long]) {
     throw 'Expected an integer Windows profile.'
@@ -301,6 +333,7 @@ do {
     $archiveSha=$asset.sha256
     $archiveSize=[long]$asset.size
   }
+  Assert-WindowsRestart $restartPin $channel $entry $archiveSha
   $cacheName=Windows-PackageCacheName $qa $archiveSha $entry.version
   $cache=Join-Path $cacheParent $cacheName
   $root=Join-Path $cache 'coded-miner'
@@ -348,9 +381,9 @@ do {
   Check-Package $root $entry.commit $entry.version $archiveSha $archiveSize $entry.core_profile
   if ($archiveSha -and !$qa) {
     $closing=Read-Json $channelUrl
-    if ($requestedChannel -ceq 'beta' -and $closing.beta_disabled.disabled -eq $true) {
-      if ($channel -cne 'latest' -or $closing.beta_disabled.commit -cne $entry.commit) { throw 'Windows channel changed during verification.' }
-    } elseif ($requestedChannel -cne $channel) { throw 'Windows channel changed during verification.' }
+    if ((Resolve-WindowsChannel $requestedChannel $closing.beta_disabled $closing.windows_latest $closing.beta) -cne $channel) {
+      throw 'Windows channel changed during verification.'
+    }
     $closedOffer=if($channel -ceq 'beta'){$closing.beta}else{$closing.windows_latest}
     $closedAsset=$closedOffer.assets.windows
     if ($closedOffer.channel -cne $channel -or $closedOffer.core_profile -ne $entry.core_profile `
@@ -370,7 +403,8 @@ do {
     exit 0
   }
   $env:CODED_WINDOWS_BOOTSTRAP_PATH=$PSCommandPath
-  $env:CODED_WINDOWS_BOOTSTRAP_SHA256=Sha $PSCommandPath
+  if ((Sha $PSCommandPath) -cne $bootstrapSha) { throw 'Windows bootstrap changed since launch.' }
+  $env:CODED_WINDOWS_BOOTSTRAP_SHA256=$bootstrapSha
   $env:CODED_WINDOWS_REQUESTED_CHANNEL=$requestedChannel
   $env:CODED_WINDOWS_EFFECTIVE_CHANNEL=$channel
   $arguments=@('-I','-B',(Join-Path $root 'windows_runtime.py'),'--root',$root,'--wallet',$Wallet,
@@ -379,7 +413,30 @@ do {
     $null=Read-QualificationPlan $QualificationPlan $QualificationPlanSha256 $Pool
     $arguments+=@('--qualification-only','--qualification-updates','--qualification-plan',$QualificationPlan,'--qualification-plan-sha256',$QualificationPlanSha256)
   }
-  & (Join-Path $root 'python\python.exe') @arguments
-  $code=$LASTEXITCODE
+  # One volatile return channel per EP245 viewer. No file in the worker slot,
+  # no inherited authorization on the next launch, and no restart on 75 alone.
+  $requestedChannel=$channel
+  $restartPin=$null
+  $page=$null
+  $view=$null
+  $priorPage=$env:CODED_WINDOWS_RESTART_PAGE
+  try {
+    $env:CODED_WINDOWS_RESTART_PAGE=$null
+    if ($entry.core_profile -eq 245) {
+      $name='Local\CODED-Windows-'+[Guid]::NewGuid().ToString('N')
+      $page=[IO.MemoryMappedFiles.MemoryMappedFile]::CreateNew($name,64)
+      $view=$page.CreateViewStream(0,64)
+      $view.Write([Text.Encoding]::ASCII.GetBytes('?'*64),0,64)
+      $view.Flush()
+      $env:CODED_WINDOWS_RESTART_PAGE=$name
+    }
+    & (Join-Path $root 'python\python.exe') @arguments
+    $code=$LASTEXITCODE
+    if ($code -eq 75 -and $page) { $restartPin=Read-WindowsRestart $view }
+  } finally {
+    $env:CODED_WINDOWS_RESTART_PAGE=$priorPage
+    if ($view) { $view.Dispose() }
+    if ($page) { $page.Dispose() }
+  }
 } while ($code -eq 75)
 exit $code
