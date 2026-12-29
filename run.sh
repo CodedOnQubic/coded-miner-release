@@ -50,8 +50,8 @@ if [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 && ( "$coded_mac_native_
     echo 'MACOS_BOOTSTRAP_QUALIFICATION_OVERRIDE=1'
     exec /bin/bash "$CODED_MAC_BOOTSTRAP_LOCAL" "$@"
   fi
-  mac_bootstrap_commit=956b0ea80620af20ae9725542c2440e4ff549324
-  mac_bootstrap_sha=d20af46b79b92f6dc4346df7a3f2b574a7b49f871fc1b8fce5f20e08176b3d0f
+  mac_bootstrap_commit=d5c7cd8a8c323d41f8a52efa47db53c799cc8665
+  mac_bootstrap_sha=52a3df64ee2728f05d6f8ca744e19b56b96cb1fe3d8566b673dead8e6f7b3104
   mac_bootstrap_dir="$HOME/.coded-miner/bootstrap"
   umask 077
   mkdir -p "$mac_bootstrap_dir"
@@ -82,7 +82,7 @@ if [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]]; then
   trap 'unlink "$coded_linux_helper"' EXIT
   /usr/bin/curl --disable --proto '=https' --fail --silent --show-error \
     --connect-timeout 5 --max-time 25 --max-filesize 65536 \
-    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/8728f2e8d9efaa37c266c8e9ba0a44e3bf36f4a5/runtime/linux-ep245-beta.py' \
+    'https://raw.githubusercontent.com/CodedOnQubic/coded-miner-release/d5c7cd8a8c323d41f8a52efa47db53c799cc8665/runtime/linux-ep245-beta.py' \
     -o "$coded_linux_helper"
   exec /usr/bin/python3 -I -B -c '
 import hashlib
@@ -91,7 +91,7 @@ import sys
 path = Path(sys.argv.pop(1))
 raw = path.read_bytes()
 path.unlink()
-if hashlib.sha256(raw).hexdigest() != "58d7fab6fd5962f3e1cae8460eadda8358875d53e0aa6e725924f5641112917c":
+if hashlib.sha256(raw).hexdigest() != "505d9cb9e639d2fe89968df198212ac26eb6dcf91e6f35ddedb56d02df40b35b":
     raise SystemExit("ERROR: Linux bootstrap checksum mismatch")
 exec(compile(raw, "linux-ep245-beta.py", "exec"), {"__name__": "__main__"})
 ' "$coded_linux_helper" "$@"
