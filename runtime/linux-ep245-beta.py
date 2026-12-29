@@ -21,9 +21,9 @@ POOL = 'pool.codedonqubic.com:7777'
 API = 'https://api.codedonqubic.com'
 # This immutable release is only the verifier distribution. Mining always
 # needs a separate live channel read, authenticated download and install.
-READER_URL = 'https://github.com/CodedOnQubic/coded-miner-release/releases/download/v1.0-ant-v3-unified-beta-d8f4245c3060bc1d0980691ee1cfc614b09e31e5-20261223T132619Z/coded-miner-beta-latest.tar.gz'
-READER_SHA = 'c91692bf089a3fb9d345f1981c7959cfd5a4c45e8cdddc1145247e88484af74e'
-READER_SIZE = 28769130
+READER_URL = 'https://github.com/CodedOnQubic/coded-miner-release/releases/download/v1.0-ant-v3-unified-beta-546576f6f99981a387be1d3d3b8989c767c0a709-20261228T142400Z/coded-miner-beta-latest.tar.gz'
+READER_SHA = '3d88960f6d6c218d34e02afc19a60b86d3cef74b5db48e7c2aab15079dd8fd9e'
+READER_SIZE = 29337359
 READERS = frozenset((
     'ant_v3_owner', 'core241_build_authority', 'core242_future_build_authority', 'core242_prebuild_authority',
     'core242_public_package', 'core243_public_package', 'core244_public_package',
@@ -32,6 +32,10 @@ READERS = frozenset((
 ))
 COLD = b'[RUNTIME] ANT_V3_COLD_STOP ready=1 work_started=0 handoff_receipt=0'
 BANK = b'[RUNTIME] ANT_V3_WORK_BANK_STOP ready=1 same_layout_only=1 flat_conversion=0'
+RECOVERY = tuple(
+    b'[RUNTIME] ANT_V3_' + kind + b'_STOP recovery_required=1 bank_stop_ready=0 handoff_receipt=0 work_granted=0'
+    for kind in (b'NONCE_RESERVATION', b'NONCE_ADMISSION', b'SELECTION_WAIT')
+)
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 POLL_SECONDS = 60
 
@@ -164,11 +168,16 @@ def select(reader, requested, current=None):
 
 
 def retained_history(state, namespace):
+    return _history(state, namespace, False)
+
+
+def _history(state, namespace, reservation_exit):
     """Bind old reservations without consuming them or granting a recovery."""
     from ant_v3_owner import _bounded_names, _directory, _recoverable_nonce_intent, _regular
     root, identity = _directory(state/'protocol-nonce-owner-v1')
     require(not os.path.lexists(state/'layout-transition.pending.json'), 'layout change pending')
     pins = {}
+    pending = 0
 
     def read(path):
         data, key = _regular(path)
@@ -179,7 +188,11 @@ def retained_history(state, namespace):
     for name in sorted(names):
         if re.fullmatch(r'[0-9a-f]{64}\.intent\.json', name):
             _, before, _ = _recoverable_nonce_intent(root, name, int(namespace), read)
-            require(before['domain']['epoch'] < 245, 'current or future reservation pending')
+            if before['domain']['epoch'] == 245 and reservation_exit:
+                pending += 1
+                require(pending == 1, 'multiple current reservations')
+            else:
+                require(before['domain']['epoch'] < 245, 'current or future reservation pending')
         else:
             require(name in ('.allocator.lock', 'inventory.json', 'enrollment.json')
                     or re.fullmatch(r'[0-9a-f]{64}\.json', name), 'unknown or pending reservation file')
@@ -276,12 +289,48 @@ def update_stop(result, state, opening, offer, fresh):
             'automatic update requires a complete native bank stop')
 
 
-def stopped(state, namespace, log, previous):
+def recovery_exit(state, namespace, marker, previous, fd):
+    # Manual shutdown only, still inside both owner locks after child exit.
+    # No update, layout change, CAS, receipt or work follows this result.
+    from ant_v3_owner import _lock_identity, _regular
+    require(type(fd) is int and fd >= 3, 'manual stop under lease required')
+    def snapshot():
+        owner = _lock_identity(state, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        bank = state/'bank-stop-v1.json'
+        if os.path.lexists(bank):
+            _regular(bank, 65536)
+            current = bank.lstat()
+            require((current.st_ino, current.st_ctime_ns) == previous, 'unexpected bank receipt')
+        else:
+            require(previous is None, 'lost bank receipt')
+        history = _history(state, namespace, marker == RECOVERY[0])
+        root = state/'protocol-nonce-owner-v1'
+        files = tuple(_regular(root/name, empty=name == '.allocator.lock')
+                      for name in ('.allocator.lock', 'inventory.json', 'enrollment.json'))
+        return owner, history, files
+    lock = state/'protocol-nonce-owner-v1'/'.allocator.lock'
+    allocator = os.open(lock, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        fcntl.flock(allocator, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        require(os.path.samestat(os.fstat(allocator), lock.lstat())
+                and snapshot() == snapshot()
+                and os.path.samestat(os.fstat(allocator), lock.lstat()), 'changed recovery state')
+    finally:
+        os.close(allocator)
+    return 'recovery_required'
+
+
+def stopped(state, namespace, log, previous, *, manual_fd=None):
     with log.open('rb') as stream:
         stream.seek(max(0, log.stat().st_size - 65536))
         rows = stream.read().splitlines()
-    markers = [line for line in rows if line in (BANK, COLD)]
+    markers = [line for line in rows if line in (BANK, COLD) + RECOVERY
+               or line.startswith(b'[RUNTIME] ANT_V3_NONCE_ROTATION_STOP ')]
     require(len(markers) == 1, 'one native stop required')
+    if markers[0] in RECOVERY:
+        return recovery_exit(state, namespace, markers[0], previous, manual_fd)
+    require(markers[0] in (COLD, BANK), 'unsupported native stop')
     if markers[0] == COLD:
         return 'cold'
     receipt = state / 'bank-stop-v1.json'
@@ -378,7 +427,7 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
                                           stdout=raw, stderr=subprocess.STDOUT, pass_fds=(fd,),
                                           start_new_session=True)
                 observers = []
-                sent_stop = False
+                sent_stop = manual = False
                 next_poll = time.monotonic() + POLL_SECONDS
                 pending = None
                 try:
@@ -398,6 +447,7 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
                     )
                     while native.poll() is None:
                         if not sent_stop and (stopping or pending):
+                            manual = bool(stopping) and pending is None
                             native.terminate()
                             sent_stop = True
                         if not sent_stop and time.monotonic() >= next_poll:
@@ -421,7 +471,11 @@ def launch(reader, root, args, offer, state, logs, stopping, store):
                             child.terminate()
                         child.wait()
             require(sent_stop and native.returncode == 0, 'unconfirmed native shutdown; previous state retained')
-            result = stopped(state, namespace, log, previous)
+            result = stopped(state, namespace, log, previous, manual_fd=fd if manual else None)
+            if result == 'recovery_required':
+                require(manual and stopping and pending is None, 'recovery exit cannot update')
+                print('CODED stopped. Same worker and slot require fresh authenticated recovery.', flush=True)
+                return None
             if pending and not stopping:
                 next_root, fresh, history = pending
                 update_stop(result, state, opening, offer, fresh)

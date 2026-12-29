@@ -66,12 +66,14 @@ case "$(plutil -type macos_latest "$stage/channel.json" 2>/dev/null || true)" in
   ''|'(any)') ;;
   *) echo 'ERROR: invalid macOS Latest offer' >&2; exit 69 ;;
 esac
+promoted=0
 if [[ "$channel" == beta ]]; then
   disabled="$(plutil -extract beta_disabled.disabled raw -o - "$stage/channel.json" 2>/dev/null || true)"
   disabled_commit="$(plutil -extract beta_disabled.commit raw -o - "$stage/channel.json" 2>/dev/null || true)"
   if [[ "$disabled" == true ]]; then
     latest_commit="$(plutil -extract "$latest_prefix.commit" raw -o - "$stage/channel.json" 2>/dev/null || true)"
     if [[ "$disabled_commit" =~ ^[0-9a-f]{40}$ && "$latest_commit" == "$disabled_commit" ]]; then
+      promoted=1
       channel=latest
     else
       echo 'ERROR: disabled Beta has no identical promoted Latest; refusing fallback' >&2; exit 69
@@ -106,6 +108,17 @@ cache="$cache_parent/$version"
 archive_sha=""
 archive_size=""
 core_profile="$(plutil -extract "$prefix.core_profile" raw -o - "$stage/channel.json" 2>/dev/null || true)"
+if [[ "$promoted" == 1 && "$core_profile" == 245 ]]; then
+  # A Linux-only switch or stale withdrawal cannot move the Mac channel.
+  [[ "$prefix" == macos_latest \
+      && "$(plutil -type beta "$stage/channel.json")" == '(any)' \
+      && "$(plutil -type beta_disabled.disabled "$stage/channel.json")" == bool \
+      && "$(plutil -extract beta_disabled.reason raw -o - "$stage/channel.json")" == native2_global_beta_promoted_to_latest \
+      && "$(plutil -extract beta_disabled.beta_version raw -o - "$stage/channel.json")" == "$version" \
+      && "$(plutil -extract beta_disabled.public_version raw -o - "$stage/channel.json")" == "$version" ]] || {
+    echo 'ERROR: no matching global Mac promotion' >&2; exit 69;
+  }
+fi
 if [[ "$prefix" == macos_latest || "$core_profile" =~ ^(243|244|245)$ ]]; then
   [[ "$(plutil -type "$prefix.core_profile" "$stage/channel.json")" == integer ]] || {
     echo 'ERROR: invalid macOS core profile' >&2; exit 69;
@@ -124,6 +137,12 @@ if [[ "$prefix" == macos_latest || "$core_profile" =~ ^(243|244|245)$ ]]; then
     echo 'ERROR: invalid macOS archive binding' >&2; exit 69;
   }
   cache="$cache_parent/$archive_sha"
+fi
+if [[ -n "${CODED_MAC_EXPECTED_UPDATE:-}" ]]; then
+  [[ "$core_profile" == 245 && "$CODED_MAC_EXPECTED_UPDATE" == "$channel|$commit|$archive_sha" ]] || {
+    echo 'ERROR: Mac offer changed after staging' >&2; exit 69;
+  }
+  unset CODED_MAC_EXPECTED_UPDATE
 fi
 check_package() {
   local directory="$1"
